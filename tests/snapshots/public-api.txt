@@ -766,7 +766,7 @@ impl serde_core::ser::Serialize for syntect::parsing::syntax_definition::Context
 pub fn syntect::parsing::syntax_definition::Context::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::syntax_definition::Context
 pub fn syntect::parsing::syntax_definition::Context::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Freeze for syntect::parsing::syntax_definition::Context
+impl !core::marker::Freeze for syntect::parsing::syntax_definition::Context
 impl core::marker::Send for syntect::parsing::syntax_definition::Context
 impl core::marker::Sync for syntect::parsing::syntax_definition::Context
 impl core::marker::Unpin for syntect::parsing::syntax_definition::Context
@@ -1063,6 +1063,7 @@ impl syntect::parsing::ParseState
 pub fn syntect::parsing::ParseState::is_speculative(&self) -> bool
 pub fn syntect::parsing::ParseState::new(syntax: &syntect::parsing::SyntaxReference) -> syntect::parsing::ParseState
 pub fn syntect::parsing::ParseState::parse_line(&mut self, line: &str, syntax_set: &syntect::parsing::SyntaxSet) -> core::result::Result<syntect::parsing::ParseLineOutput, syntect::parsing::ParsingError>
+pub fn syntect::parsing::ParseState::parse_line_pausable(&mut self, line: &str, syntax_set: &syntect::parsing::SyntaxSet, pause: &mut dyn core::ops::function::FnMut() -> bool) -> core::result::Result<core::option::Option<syntect::parsing::ParseLineOutput>, syntect::parsing::ParsingError>
 pub fn syntect::parsing::ParseState::parse_line_with_limit(&mut self, line: &str, syntax_set: &syntect::parsing::SyntaxSet, limit: core::option::Option<core::num::nonzero::NonZeroUsize>) -> core::result::Result<syntect::parsing::ParseLineOutput, syntect::parsing::ParsingError>
 pub fn syntect::parsing::ParseState::parse_line_with_timeout(&mut self, line: &str, syntax_set: &syntect::parsing::SyntaxSet, timeout: core::time::Duration) -> core::result::Result<syntect::parsing::ParseLineOutput, syntect::parsing::ParsingError>
 impl core::clone::Clone for syntect::parsing::ParseState
