@@ -2,9 +2,7 @@
 
 mod sublime_text {
     use serde_json::Value;
-    use syntect::parsing::{
-        ParseState, ScopeStack, SyntaxDefinition, SyntaxSet, SyntaxSetBuilder,
-    };
+    use syntect::parsing::{ParseState, ScopeStack, SyntaxDefinition, SyntaxSet, SyntaxSetBuilder};
 
     /// A set holding just these definitions, linked.
     fn set_of(definitions: &[&str]) -> SyntaxSet {
@@ -196,8 +194,7 @@ contexts:
     /// And a pop that lands *below* where the push started is not that loop.
     #[test]
     fn a_pop_past_where_the_push_started_is_not_a_loop() {
-        let set = set_of(&[
-            "%YAML 1.2
+        let set = set_of(&["%YAML 1.2
 ---
 name: PopBelow
 scope: source.popbelow
@@ -215,8 +212,7 @@ contexts:
     - meta_scope: meta.probe
     - match: (?=b)
       pop: 2
-",
-        ]);
+"]);
         let seen = scopes(&set, "PopBelow", "ab\n");
         assert!(
             seen.iter().any(|at| at.contains("meta.probe")),
@@ -234,8 +230,7 @@ contexts:
     /// it unwinds the frames underneath.
     #[test]
     fn a_pop_of_two_restores_what_it_cleared_before_it_unwinds() {
-        let set = set_of(&[
-            "%YAML 1.2
+        let set = set_of(&["%YAML 1.2
 ---
 name: PopClearOrder
 scope: source.popclearorder
@@ -259,8 +254,7 @@ contexts:
     - match: '\\\"'
       scope: invalid.illegal
       pop: 2
-",
-        ]);
+"]);
         let line = "\"\\\"y\n";
         // The `\"` that gives up on the continuation: inside the continuation's
         // own scope, with the string's two atoms cleared away.
@@ -283,8 +277,7 @@ contexts:
     /// A branch point an embed's escape left standing is still there to fail to.
     #[test]
     fn an_escape_that_pops_nothing_keeps_the_branch_point_under_it() {
-        let set = set_of(&[
-            "%YAML 1.2
+        let set = set_of(&["%YAML 1.2
 ---
 name: EscapePrune
 scope: source.escapeprune
@@ -318,8 +311,7 @@ contexts:
       scope: keyword.b-two
     - match: F
       scope: keyword.no-fail
-",
-        ]);
+"]);
         let seen = scopes(&set, "EscapePrune", "aEbQF\n");
         assert!(
             seen.iter().any(|at| at.contains("keyword.b-two")),
@@ -333,8 +325,7 @@ contexts:
     /// its match may land.
     #[test]
     fn an_escape_ends_the_line_the_embedded_syntax_reads() {
-        let set = set_of(&[
-            "%YAML 1.2
+        let set = set_of(&["%YAML 1.2
 ---
 name: EscapeCuts
 scope: source.escapecuts
@@ -353,8 +344,7 @@ contexts:
       scope: keyword.end
     - match: '[A-Za-z]+'
       scope: variable.other
-",
-        ]);
+"]);
         let at = stack_at(&set, "EscapeCuts", "`done`\n", "keyword.end");
         assert!(
             at.contains("meta.interp keyword.end"),
@@ -367,8 +357,7 @@ contexts:
     /// clears *before* the trigger token, not after it.
     #[test]
     fn a_multi_context_set_clears_before_the_trigger_when_it_can() {
-        let set = set_of(&[
-            "%YAML 1.2
+        let set = set_of(&["%YAML 1.2
 ---
 name: EarlySetClear
 scope: source.earlysetclear
@@ -399,8 +388,7 @@ contexts:
     - match: '[0-9]+'
       scope: constant.numeric
       pop: 1
-",
-        ]);
+"]);
         let at = stack_at(&set, "EarlySetClear", "a<5>\n", "punctuation.begin");
         assert!(
             !at.contains("string.unquoted"),
@@ -424,8 +412,7 @@ contexts:
     /// And a `clear_scopes` that is for a `meta_content_scope` still waits.
     #[test]
     fn a_set_whose_clear_is_for_a_meta_content_scope_still_waits() {
-        let set = set_of(&[
-            "%YAML 1.2
+        let set = set_of(&["%YAML 1.2
 ---
 name: LateSetClear
 scope: source.latesetclear
@@ -449,8 +436,7 @@ contexts:
     - clear_scopes: 1
     - match: '[ ]*'
       pop: 1
-",
-        ]);
+"]);
         let at = stack_at(&set, "LateSetClear", "=: hi\n", "keyword.colon");
         assert!(
             at.contains("meta.outer"),
@@ -491,7 +477,12 @@ contexts:
 ",
         );
         let at = |set: &SyntaxSet| {
-            stack_at(set, "Setter", "def abc()\n", "punctuation.section.group.begin")
+            stack_at(
+                set,
+                "Setter",
+                "def abc()\n",
+                "punctuation.section.group.begin",
+            )
         };
         assert!(
             at(&one).contains("meta.function "),
@@ -536,9 +527,8 @@ contexts:
       pop: true
 ",
         );
-        let at = |set: &SyntaxSet| {
-            stack_at(set, "Setter", "abc()\n", "punctuation.section.group.begin")
-        };
+        let at =
+            |set: &SyntaxSet| stack_at(set, "Setter", "abc()\n", "punctuation.section.group.begin");
         assert!(
             at(&one).contains("meta.function meta.function.params"),
             "version 1 is meant to carry the scope of the context being left: {}",
@@ -749,11 +739,15 @@ contexts:
     fn a_branch_takes_the_reading_that_does_not_fail() {
         let set = set_of(&[BRANCHY]);
         assert!(
-            scopes(&set, "Branchy", "yes\n").iter().any(|s| s.contains("first.taken")),
+            scopes(&set, "Branchy", "yes\n")
+                .iter()
+                .any(|s| s.contains("first.taken")),
             "the first reading was not taken for the word it is for"
         );
         assert!(
-            scopes(&set, "Branchy", "no\n").iter().any(|s| s.contains("second.taken")),
+            scopes(&set, "Branchy", "no\n")
+                .iter()
+                .any(|s| s.contains("second.taken")),
             "the fail did not reach the second reading"
         );
     }
@@ -1115,7 +1109,12 @@ contexts:
             "the rewind re-emitted the trigger without the unwinding that goes with it"
         );
         assert_eq!(
-            stack_at(&set, "PopBranch", "@b() tail\n", "punctuation.section.group.begin.popbranch"),
+            stack_at(
+                &set,
+                "PopBranch",
+                "@b() tail\n",
+                "punctuation.section.group.begin.popbranch"
+            ),
             "source.popbranch meta.annotation.popbranch punctuation.section.group.begin.popbranch",
             "the `pop: 2` stopped working where it always worked"
         );
@@ -1689,7 +1688,10 @@ contexts:
       scope: variable.tail
 "#]);
         let seen = scopes(&set, "PopSet", "csq\"TTT\n");
-        let tail: Vec<_> = seen.iter().filter(|s| s.contains("variable.tail")).collect();
+        let tail: Vec<_> = seen
+            .iter()
+            .filter(|s| s.contains("variable.tail"))
+            .collect();
         assert!(!tail.is_empty(), "the tail was never reached: {seen:?}");
         assert!(
             tail.iter().all(|s| s.contains("meta.command")),
@@ -1745,8 +1747,7 @@ contexts:
         // And the target replaced the frame rather than stacking on it: one
         // `meta.group`, not two.
         assert!(
-            z.iter()
-                .all(|s| s.matches("meta.group").count() == 1),
+            z.iter().all(|s| s.matches("meta.group").count() == 1),
             "the target's meta_scope was pushed over the leaving frame's: {z:?}"
         );
     }
@@ -1807,7 +1808,8 @@ contexts:
 
         let push = scopes(&set, "PopPush", "pmXTTT\n");
         assert!(
-            push.iter().any(|s| s == "source.poppush meta.tail.push keyword.trigger.push"),
+            push.iter()
+                .any(|s| s == "source.poppush meta.tail.push keyword.trigger.push"),
             "the `pop: 2 + push:` trigger is not a lookahead: {push:?}"
         );
         // And the push happened at all, which is the other half of it.
@@ -1821,12 +1823,14 @@ contexts:
         for (input, kind) in [("efZVVV\n", "embed"), ("bgWQQQ\n", "branch")] {
             let seen = scopes(&set, "PopPush", input);
             assert!(
-                seen.iter()
-                    .any(|s| *s == format!("source.poppush meta.tail.{kind} keyword.trigger.{kind}")),
+                seen.iter().any(
+                    |s| *s == format!("source.poppush meta.tail.{kind} keyword.trigger.{kind}")
+                ),
                 "the `pop: 2 + {kind}:` trigger is not a lookahead: {seen:?}"
             );
             assert!(
-                seen.iter().any(|s| s.contains(&format!("variable.tail.{kind}"))),
+                seen.iter()
+                    .any(|s| s.contains(&format!("variable.tail.{kind}"))),
                 "`pop: 2 + {kind}:` never entered its target: {seen:?}"
             );
         }
@@ -1906,36 +1910,36 @@ contexts:
         let filtered = |pattern: &str| Regex::new(pattern.to_string()).has_prefilter();
 
         for pattern in [
-            r"\bfn\b",                         // a keyword
-            r"(?:pub|impl|struct)\b",          // an alternation of them
-            r"//",                             // punctuation
-            r"\bmatch\s+",                     // a literal and then a class
-            r"</script>",                      // what ends an embed
+            r"\bfn\b",                // a keyword
+            r"(?:pub|impl|struct)\b", // an alternation of them
+            r"//",                    // punctuation
+            r"\bmatch\s+",            // a literal and then a class
+            r"</script>",             // what ends an embed
         ] {
             assert!(filtered(pattern), "no prefilter for {pattern}");
         }
 
         for pattern in [
-            r"^\s*",     // can match nothing: every prefix is the empty one
-            r"\w+",      // no literal anywhere in it
-            r".",        // nor here
+            r"^\s*", // can match nothing: every prefix is the empty one
+            r"\w+",  // no literal anywhere in it
+            r".",    // nor here
         ] {
             assert!(!filtered(pattern), "a prefilter was built for {pattern}");
         }
 
         for pattern in [
-            r"(?=</script)",              // what ends an embed, as HTML writes it
-            r"(?=\bfn\b)(?<!\.)",         // a lookbehind the parser cannot read
-            r"(?=struct\b)\h++",          // `\h` and a possessive, neither of which it reads
-            r"(?=[)]end)",                // a bracket inside a class, not the end of the group
+            r"(?=</script)",      // what ends an embed, as HTML writes it
+            r"(?=\bfn\b)(?<!\.)", // a lookbehind the parser cannot read
+            r"(?=struct\b)\h++",  // `\h` and a possessive, neither of which it reads
+            r"(?=[)]end)",        // a bracket inside a class, not the end of the group
         ] {
             assert!(filtered(pattern), "no prefilter for the head of {pattern}");
         }
 
         for pattern in [
-            r"(?!given)\w++",   // negative: says what is *not* there, and rules nothing in
-            r"(?=\s*)x++",      // its head can match nothing
-            r"a(?=given)b++",   // not at the front, so it is about some other position
+            r"(?!given)\w++", // negative: says what is *not* there, and rules nothing in
+            r"(?=\s*)x++",    // its head can match nothing
+            r"a(?=given)b++", // not at the front, so it is about some other position
         ] {
             assert!(!filtered(pattern), "a prefilter was built for {pattern}");
         }
@@ -2007,10 +2011,10 @@ contexts:
     fn a_lookahead_that_only_governs_one_branch_is_not_a_prefilter() {
         use syntect::parsing::Regex;
         for pattern in [
-            r"(?=(?:end|do)\b(?![?!]))|$",                    // Ruby
-            r"(?=\b(type|and|let|end|val)\b)|(?=^\s*$)",       // OCaml
+            r"(?=(?:end|do)\b(?![?!]))|$",                         // Ruby
+            r"(?=\b(type|and|let|end|val)\b)|(?=^\s*$)",           // OCaml
             r"(?=\b(type|val|external|class|module|end)\b)|^\s*$", // OCaml
-            r"(?={)|$\n?",                                    // Groovy
+            r"(?={)|$\n?",                                         // Groovy
         ] {
             assert!(
                 !Regex::new(pattern.to_string()).has_prefilter(),
@@ -2071,7 +2075,9 @@ contexts:
 
     /// The scope stack at every column of one row of a document.
     fn rows_at(set: &SyntaxSet, name: &str, text: &str, row: usize) -> Vec<String> {
-        let syntax = set.find_syntax_by_name(name).unwrap_or_else(|| panic!("no syntax {name}"));
+        let syntax = set
+            .find_syntax_by_name(name)
+            .unwrap_or_else(|| panic!("no syntax {name}"));
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
         let mut state = ParseState::new(syntax);
         let mut per_line: Vec<Vec<(usize, syntect::parsing::ScopeStackOp)>> = Vec::new();
@@ -2096,7 +2102,12 @@ contexts:
                     stack.apply(&op).expect("the op applies");
                 }
                 here.push(
-                    stack.as_slice().iter().map(|s| s.build_string()).collect::<Vec<_>>().join(" "),
+                    stack
+                        .as_slice()
+                        .iter()
+                        .map(|s| s.build_string())
+                        .collect::<Vec<_>>()
+                        .join(" "),
                 );
             }
             for (_, op) in ops {
@@ -2117,7 +2128,14 @@ contexts:
         )
     }
 
-    type Case<'a> = (&'a str, &'a [&'a str], &'a str, &'a str, usize, &'a [(usize, &'a str)]);
+    type Case<'a> = (
+        &'a str,
+        &'a [&'a str],
+        &'a str,
+        &'a str,
+        usize,
+        &'a [(usize, &'a str)],
+    );
 
     /// Every case, and *all* the disagreements rather than the first.
     #[track_caller]
@@ -2127,7 +2145,10 @@ contexts:
             let set = set_of(defs);
             let cols = rows_at(&set, name, text, *row);
             for (col, expected) in *want {
-                let got = cols.get(*col).map(|s| s.as_str()).unwrap_or("<no such column>");
+                let got = cols
+                    .get(*col)
+                    .map(|s| s.as_str())
+                    .unwrap_or("<no such column>");
                 if got != *expected {
                     bad.push(format!(
                         "  {rule}\n    column {col} of {:?}\n      want {expected:?}\n      got  {got:?}",
@@ -2361,7 +2382,10 @@ contexts:
             )
         };
         let plain = child("EChild", "");
-        let over = child("EOver", "contexts:\n  main:\n    - match: 'a'\n      scope: k.own\n");
+        let over = child(
+            "EOver",
+            "contexts:\n  main:\n    - match: 'a'\n      scope: k.own\n",
+        );
         let prepend = child(
             "EPrepend",
             "contexts:\n  main:\n    - meta_prepend: true\n    - match: 'a'\n      scope: k.own\n",
@@ -2374,26 +2398,52 @@ contexts:
         agrees(&[
             // "A syntax using inheritance will inherit the variables and
             //  contexts values from its parent syntax."
-            ("a child inherits the contexts and the variables",
-             &[base, &plain], "EChild", "ab\n", 0, &[(0, "source.echild k.base")]),
+            (
+                "a child inherits the contexts and the variables",
+                &[base, &plain],
+                "EChild",
+                "ab\n",
+                0,
+                &[(0, "source.echild k.base")],
+            ),
             // "Contexts with the same name will override contexts from the
             //  parent syntax."
-            ("a context of the child's own replaces the parent's",
-             &[base, &over], "EOver", "ab\n", 0,
-             &[(0, "source.eover k.own"), (1, "source.eover")]),
+            (
+                "a context of the child's own replaces the parent's",
+                &[base, &over],
+                "EOver",
+                "ab\n",
+                0,
+                &[(0, "source.eover k.own"), (1, "source.eover")],
+            ),
             // "meta_prepend: true — all of the patterns in the extending syntax
             //  will be inserted before those in the parent syntax."
-            ("meta_prepend puts the child's rules first",
-             &[base, &prepend], "EPrepend", "ab\n", 0,
-             &[(0, "source.eprepend k.own"), (1, "source.eprepend k.base")]),
+            (
+                "meta_prepend puts the child's rules first",
+                &[base, &prepend],
+                "EPrepend",
+                "ab\n",
+                0,
+                &[(0, "source.eprepend k.own"), (1, "source.eprepend k.base")],
+            ),
             // "meta_append: true — … inserted after to any existing rules from
             //  a context with the same name in an ancestor syntax definition."
-            ("meta_append puts them last, so the parent's answer first",
-             &[base, &append], "EAppend", "ab\n", 0,
-             &[(0, "source.eappend k.base"), (1, "source.eappend k.base")]),
-            ("the child's variable reaches the parent's own rules",
-             &[base, &revar], "EVar", "ab12\n", 0,
-             &[(0, "source.evar"), (2, "source.evar k.base")]),
+            (
+                "meta_append puts them last, so the parent's answer first",
+                &[base, &append],
+                "EAppend",
+                "ab\n",
+                0,
+                &[(0, "source.eappend k.base"), (1, "source.eappend k.base")],
+            ),
+            (
+                "the child's variable reaches the parent's own rules",
+                &[base, &revar],
+                "EVar",
+                "ab12\n",
+                0,
+                &[(0, "source.evar"), (2, "source.evar k.base")],
+            ),
         ]);
     }
 
@@ -2520,8 +2570,16 @@ contexts:
             rows_at(&set, "Doc", &text, 0)[0].clone()
         };
         assert_eq!(reading(0), "source.lang m.second k.second");
-        assert_eq!(reading(127), "source.lang m.second k.second", "127 lines is within the bound");
-        assert_eq!(reading(128), "source.lang m.first k.first", "128 is past it");
+        assert_eq!(
+            reading(127),
+            "source.lang m.second k.second",
+            "127 lines is within the bound"
+        );
+        assert_eq!(
+            reading(128),
+            "source.lang m.first k.first",
+            "128 is past it"
+        );
         assert_eq!(reading(400), "source.lang m.first k.first");
     }
 

@@ -1544,7 +1544,8 @@ impl SyntaxSetBuilder {
             for context_ref in context_refs.iter_mut() {
                 // A rule naming `main` enters that context without the file's
                 // scope, which only a `scope:` reference brings with it.
-                let names_main = matches!(context_ref, ContextReference::Named(name) if name == "main");
+                let names_main =
+                    matches!(context_ref, ContextReference::Named(name) if name == "main");
                 match all_context_ids[syntax_index].get("__named_main") {
                     Some(id) if names_main => *context_ref = ContextReference::Direct(*id),
                     _ => Self::link_ref(context_ref, syntax_index, all_context_ids, syntaxes),

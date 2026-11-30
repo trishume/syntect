@@ -2426,7 +2426,9 @@ impl ParseState {
         if syntax.context_ids().get("__main") != Some(&first_main.context) {
             return Ok(&[]);
         }
-        let scopes = &syntax_set.get_context(&file_level.context)?.meta_content_scope;
+        let scopes = &syntax_set
+            .get_context(&file_level.context)?
+            .meta_content_scope;
         Ok(scopes.get(1..).unwrap_or(&[]))
     }
 
