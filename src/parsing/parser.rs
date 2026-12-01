@@ -15,11 +15,10 @@ use super::scope::*;
 use super::syntax_definition::*;
 use crate::parsing::syntax_definition::ContextId;
 use crate::parsing::syntax_set::{SyntaxReference, SyntaxSet};
-use fnv::FnvHasher;
 use regex_syntax::escape;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
-use std::hash::BuildHasherDefault;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
@@ -552,7 +551,28 @@ struct RegexMatch<'a> {
 /// every `fail` made each one re-scan to the end of the line, and a minified
 /// line with a branch on every `(` cost the square of its length.
 type SearchCache =
-    HashMap<*const MatchPattern, (usize, Option<Region>), BuildHasherDefault<FnvHasher>>;
+    HashMap<*const MatchPattern, (usize, Option<Region>), BuildHasherDefault<PtrHasher>>;
+
+/// The cache is keyed by a pointer, and one multiply spreads a
+/// pointer as well as FNV's eight dependent rounds do (#720).
+#[derive(Default)]
+struct PtrHasher(u64);
+
+impl Hasher for PtrHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(8) ^ b as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        self.0 = (n as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+}
 
 /// What one `push:` of several contexts clears in
 /// a version 1 syntax: all of their `clear_scopes` added up, applied once,
