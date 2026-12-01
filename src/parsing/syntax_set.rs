@@ -72,7 +72,7 @@ pub struct SyntaxReference {
 }
 
 /// The lazy contexts as one byte buffer rather than a sequence of
-/// `u8`s decoded one at a time; bincode writes the two the same way (#719).
+/// `u8`s decoded one at a time; the dump writes the two the same way (#719).
 mod bytes {
     use serde::de::{Deserializer, SeqAccess, Visitor};
     use serde::Serializer;

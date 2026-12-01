@@ -31,8 +31,8 @@ regex-syntax = { version = "0.8", optional = true }
 # `src/parsing/regex.rs`.
 memchr = { version = "2.7", optional = true }
 aho-corasick = { version = "1.1", optional = true }
-plist = { version = "1.8", optional = true }
-bincode = { version = "1.3", optional = true }
+plist = { version = "1.10", optional = true }
+serde-wincode = { version = "0.1.2", optional = true }
 flate2 = { version = "1.1", optional = true }
 serde = "1.0"
 serde_derive = "1.0"
@@ -53,9 +53,9 @@ serde_json = "1.0"
 [features]
 
 # Dump loading using flate2
-dump-load = ["dep:flate2", "dep:bincode"]
+dump-load = ["dep:flate2", "dep:serde-wincode"]
 # Dump creation using flate2
-dump-create = ["dep:flate2", "dep:bincode"]
+dump-create = ["dep:flate2", "dep:serde-wincode"]
 
 regex-fancy = ["dep:fancy-regex"]
 regex-onig = ["dep:onig"]
