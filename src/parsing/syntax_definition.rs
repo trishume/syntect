@@ -291,6 +291,20 @@ impl<'a> Iterator for MatchIter<'a> {
 }
 
 impl<'a> MatchIter<'a> {
+    /// An `include` of a context the walk is already inside adds only
+    /// patterns the walk yields anyway, and following it never ends (#709).
+    fn enter(&mut self, id: ContextId, context: &'a Context) {
+        if self
+            .ctx_stack
+            .iter()
+            .any(|(_, open)| std::ptr::eq(*open, context))
+        {
+            return;
+        }
+        self.ctx_stack.push((Some(id), context));
+        self.index_stack.push(0);
+    }
+
     fn next_with_id(&mut self) -> Option<(Option<ContextId>, &'a Context, usize)> {
         loop {
             if self.ctx_stack.is_empty() {
@@ -317,8 +331,7 @@ impl<'a> MatchIter<'a> {
                             ),
                             _ => return self.next_with_id(), // skip this and move onto the next one
                         };
-                        self.ctx_stack.push((Some(context_id), ctx_ptr));
-                        self.index_stack.push(0);
+                        self.enter(context_id, ctx_ptr);
                     }
                     Pattern::IncludeWithPrototype(ref ctx_ref) => {
                         let context_id = match *ctx_ref {
@@ -343,13 +356,11 @@ impl<'a> MatchIter<'a> {
                         // bitwise-or rule took it instead.
                         //
                         // Also include the external syntax's prototype if the context allows it
-                        self.ctx_stack.push((Some(*context_id), ctx_ptr));
-                        self.index_stack.push(0);
+                        self.enter(*context_id, ctx_ptr);
                         if ctx_ptr.meta_include_prototype.unwrap_or(true) {
                             if let Some(ref proto_id) = ctx_ptr.prototype {
                                 let proto_ctx = self.syntax_set.get_context(proto_id).unwrap();
-                                self.ctx_stack.push((Some(*proto_id), proto_ctx));
-                                self.index_stack.push(0);
+                                self.enter(*proto_id, proto_ctx);
                             }
                         }
                     }

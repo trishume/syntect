@@ -191,9 +191,15 @@ impl SyntaxDefinition {
             scope: top_level_scope,
             file_extensions,
             // TODO maybe cache a compiled version of this Regex
+            // Compiled here like every other regex, since the first-line
+            // lookup compiles it with `expect` (#564).
             first_line_match: get_key(h, "first_line_match", |x| x.as_str())
                 .ok()
-                .map(|s| Self::resolve_variables(s, &state)),
+                .map(|s| {
+                    let regex = Self::resolve_variables(s, &state);
+                    Self::try_compile_regex(&regex).map(|()| regex)
+                })
+                .transpose()?,
             hidden: get_key(h, "hidden", |x| x.as_bool()).unwrap_or(false),
 
             variables: state.variables,

@@ -1169,6 +1169,9 @@ impl SyntaxSetBuilder {
                         "failed to re-resolve regexes for '{}' after extends: {}",
                         child.name, e
                     ));
+                    // Refused like any other bad regex, rather than kept with
+                    // patterns nothing compiled (#564).
+                    broken.insert(child_idx);
                 }
 
                 syntax_roots.insert(child_idx, common_root);
@@ -1213,6 +1216,15 @@ impl SyntaxSetBuilder {
                 // Mark broken syntaxes as hidden so they won't be found by
                 // name/extension lookups and won't cause panics when used.
                 syntax.hidden = true;
+
+                // Its regexes were loaded unvalidated, waiting for the
+                // parent's variables; one that cannot compile panics the first
+                // search that reaches it (#564), so it keeps none.
+                if crate::parsing::yaml_load::re_resolve_all_regexes(syntax, lines_include_newline)
+                    .is_err()
+                {
+                    syntax.contexts.clear();
+                }
 
                 // Ensure the syntax has __start and __main contexts so that
                 // ParseState::new won't panic if this syntax is still accessed.
@@ -2554,6 +2566,93 @@ mod tests {
             "a syntax whose extends was refused is not hidden"
         );
     }
+    #[test]
+    fn extends_child_whose_regexes_cannot_compile_parses_without_them() {
+        // A child loads its regexes unvalidated, waiting for the parent's
+        // variables. Kept in the set when they still cannot compile — merged
+        // or refused — the first search reaching one panics (#564).
+        let base = r#"
+            name: Base
+            scope: source.base
+            version: 2
+            variables:
+              open: 'a'
+            contexts:
+              main:
+                - match: '{{open}}'
+                  push: inner
+              inner:
+                - match: 'b'
+                  pop: 1
+            "#;
+        // Merges, then its variable breaks the parent's pattern.
+        let merged = r#"
+            name: Merged
+            scope: source.merged
+            version: 2
+            extends: Base.sublime-syntax
+            variables:
+              open: 'a('
+            "#;
+        // Refused for its version, with a pattern of its own.
+        let refused = r#"
+            name: Refused
+            scope: source.refused
+            extends: Base.sublime-syntax
+            contexts:
+              main:
+                - match: 'x('
+                  push: main
+            "#;
+        let mut builder = SyntaxSetBuilder::new();
+        for yaml in [base, merged, refused] {
+            builder.add(SyntaxDefinition::load_from_str(yaml, true, None).unwrap());
+        }
+        let ss = builder.build();
+        for name in ["Merged", "Refused"] {
+            let syntax = ss.syntaxes().iter().find(|s| s.name == name).unwrap();
+            let mut parse_state = ParseState::new(syntax);
+            parse_state.parse_line("xa(b\n", &ss).expect("parse failed");
+        }
+    }
+
+    #[test]
+    fn first_line_match_that_cannot_compile_is_refused_at_load() {
+        let yaml = "name: Bad\nscope: source.bad\nfirst_line_match: 'x('\ncontexts:\n  main: []\n";
+        assert!(SyntaxDefinition::load_from_str(yaml, true, None).is_err());
+    }
+
+    #[test]
+    fn contexts_that_include_each_other_still_parse() {
+        // The include walk followed the cycle for ever (#709).
+        let syntax = SyntaxDefinition::load_from_str(
+            r#"
+            name: Cycle
+            scope: source.cycle
+            contexts:
+              main:
+                - include: loop
+              loop:
+                - include: main
+                - match: 'a'
+                  scope: keyword.a
+            "#,
+            true,
+            None,
+        )
+        .unwrap();
+        let mut builder = SyntaxSetBuilder::new();
+        builder.add(syntax);
+        let ss = builder.build();
+        let mut parse_state = ParseState::new(ss.find_syntax_by_name("Cycle").unwrap());
+        let ops = parse_state
+            .parse_line("ba\n", &ss)
+            .expect("parse failed")
+            .ops;
+        let expected = (1, ScopeStackOp::Push(Scope::new("keyword.a").unwrap()));
+        assert_ops_contain(&ops, &expected);
+    }
+
     #[test]
     fn extends_multiple_parents_must_share_common_base() {
         // Per Sublime docs: all parents in `extends` list must derive from the same base syntax.
