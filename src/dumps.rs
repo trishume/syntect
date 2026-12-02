@@ -17,10 +17,6 @@ use crate::highlighting::ThemeSet;
 #[cfg(feature = "default-syntaxes")]
 use crate::parsing::SyntaxSet;
 #[cfg(feature = "dump-load")]
-use bincode::deserialize_from;
-#[cfg(feature = "dump-create")]
-use bincode::serialize_into;
-#[cfg(feature = "dump-load")]
 use flate2::bufread::ZlibDecoder;
 #[cfg(feature = "dump-create")]
 use flate2::write::ZlibEncoder;
@@ -51,7 +47,7 @@ pub enum DumpError {
 
 /// Dumps an object to the given writer in a compressed binary format
 ///
-/// The writer is encoded with the `bincode` crate and compressed with `flate2`.
+/// The writer is encoded with the `serde-wincode` crate and compressed with `flate2`.
 #[cfg(feature = "dump-create")]
 pub fn dump_to_writer<T: Serialize, W: Write>(to_dump: &T, output: W) -> Result<(), DumpError> {
     serialize_to_writer_impl(to_dump, output, true)
@@ -70,7 +66,7 @@ pub fn dump_binary<T: Serialize>(o: &T) -> Vec<u8> {
 /// Dumps an encodable object to a file at a given path, in the same format as [`dump_to_writer`]
 ///
 /// If a file already exists at that path it will be overwritten. The files created are encoded with
-/// the `bincode` crate and then compressed with the `flate2` crate.
+/// the `serde-wincode` crate and then compressed with the `flate2` crate.
 ///
 /// [`dump_to_writer`]: fn.dump_to_writer.html
 #[cfg(feature = "dump-create")]
@@ -113,6 +109,20 @@ pub fn dump_to_uncompressed_file<T: Serialize, P: AsRef<Path>>(
     serialize_to_writer_impl(o, out, false)
 }
 
+/// The same as [`dump_to_uncompressed_file`], to a writer
+/// rather than to a path.
+///
+/// A caller that caches a merged syntax set with a fingerprint in front of the
+/// dump, so that the two cannot be found disagreeing, needs somewhere to write
+/// it that is not the start of a file.
+#[cfg(feature = "dump-create")]
+pub fn dump_uncompressed_to_writer<T: Serialize, W: Write>(
+    to_dump: &T,
+    output: W,
+) -> Result<(), DumpError> {
+    serialize_to_writer_impl(to_dump, output, false)
+}
+
 /// To be used when deserializing a [`SyntaxSet`] that was previously written to
 /// file using [dump_to_uncompressed_file].
 #[cfg(feature = "dump-load")]
@@ -120,7 +130,7 @@ pub fn from_uncompressed_dump_file<T: DeserializeOwned, P: AsRef<Path>>(
     path: P,
 ) -> Result<T, DumpError> {
     let contents = std::fs::read(path)?;
-    deserialize_from_reader_impl(&contents[..], false)
+    from_uncompressed_data(&contents)
 }
 
 /// To be used when deserializing a [`SyntaxSet`] from raw data, for example
@@ -128,7 +138,9 @@ pub fn from_uncompressed_dump_file<T: DeserializeOwned, P: AsRef<Path>>(
 /// macro.
 #[cfg(feature = "dump-load")]
 pub fn from_uncompressed_data<T: DeserializeOwned>(v: &[u8]) -> Result<T, DumpError> {
-    deserialize_from_reader_impl(v, false)
+    // From the slice, which reads a byte buffer in one copy (#719).
+    T::deserialize(serde_wincode::Deserializer::<_>::new(v))
+        .map_err(|e| DumpError::Serialize(Box::new(e)))
 }
 
 /// Private low level helper function used to implement the public API.
@@ -138,11 +150,24 @@ fn serialize_to_writer_impl<T: Serialize, W: Write>(
     output: W,
     use_compression: bool,
 ) -> Result<(), DumpError> {
+    // `serde-wincode` writes what `bincode` 1.3 wrote, which is not
+    // maintained (RUSTSEC-2025-0141, #694); dumps already on disk still load.
+    fn write<T: Serialize, W: Write>(to_dump: &T, mut output: W) -> Result<(), DumpError> {
+        let mut buf = Vec::new();
+        to_dump
+            .serialize(serde_wincode::Serializer::<_>::new(&mut buf))
+            .map_err(|e| DumpError::Serialize(Box::new(e)))?;
+        output.write_all(&buf)?;
+        output.flush()?;
+        Ok(())
+    }
     if use_compression {
-        let mut encoder = std::io::BufWriter::new(ZlibEncoder::new(output, Compression::best()));
-        serialize_into(&mut encoder, to_dump).map_err(|e| DumpError::Serialize(Box::new(e)))
+        let mut encoder = ZlibEncoder::new(output, Compression::best());
+        write(to_dump, &mut encoder)?;
+        encoder.finish()?;
+        Ok(())
     } else {
-        serialize_into(output, to_dump).map_err(|e| DumpError::Serialize(Box::new(e)))
+        write(to_dump, output)
     }
 }
 
@@ -152,12 +177,14 @@ fn deserialize_from_reader_impl<T: DeserializeOwned, R: BufRead>(
     input: R,
     use_compression: bool,
 ) -> Result<T, DumpError> {
+    let mut buf = Vec::new();
     if use_compression {
-        let mut decoder = ZlibDecoder::new(input);
-        deserialize_from(&mut decoder).map_err(|e| DumpError::Serialize(Box::new(e)))
+        std::io::Read::read_to_end(&mut ZlibDecoder::new(input), &mut buf)?;
     } else {
-        deserialize_from(input).map_err(|e| DumpError::Serialize(Box::new(e)))
+        let mut input = input;
+        std::io::Read::read_to_end(&mut input, &mut buf)?;
     }
+    from_uncompressed_data(&buf)
 }
 
 #[cfg(feature = "default-syntaxes")]
@@ -176,7 +203,7 @@ impl SyntaxSet {
     /// significantly faster than loading the YAML files.
     ///
     /// Note that you can load additional syntaxes after doing this. If you want you can even use
-    /// the fact that SyntaxDefinitions are serializable with the bincode crate to cache dumps of
+    /// the fact that SyntaxDefinitions are serializable with the serde-wincode crate to cache dumps of
     /// additional syntaxes yourself.
     ///
     /// [`load_defaults_newlines`]: #method.load_defaults_nonewlines

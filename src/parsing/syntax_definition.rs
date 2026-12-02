@@ -117,7 +117,34 @@ pub struct Context {
     /// the embedded syntax's top-level scope rather than stacking with it. (v2 behavior)
     #[serde(default)]
     pub(crate) embed_scope_replaces: bool,
+
+    /// The patterns in the order a parser tries them, includes
+    /// followed. See `pattern_runs`.
+    #[serde(skip)]
+    pub(crate) runs: PatternRuns,
 }
+
+/// A run of consecutive match patterns in one context, in the
+/// order `MatchIter` reaches them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PatternRun {
+    pub(crate) context: ContextId,
+    pub(crate) from: u32,
+    pub(crate) to: u32,
+}
+
+/// A context's [`PatternRun`]s, worked out the first time a
+/// parser asks. Derived from the patterns, so it has no say in equality.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PatternRuns(std::sync::OnceLock<Box<[PatternRun]>>);
+
+impl PartialEq for PatternRuns {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for PatternRuns {}
 
 impl Context {
     pub fn new(meta_include_prototype: Option<bool>) -> Context {
@@ -131,6 +158,7 @@ impl Context {
             prototype: None,
             merge_mode: ContextMergeMode::default(),
             embed_scope_replaces: false,
+            runs: PatternRuns::default(),
         }
     }
 }
@@ -150,7 +178,9 @@ pub enum Pattern {
 #[derive(Debug)]
 pub struct MatchIter<'a> {
     syntax_set: &'a SyntaxSet,
-    ctx_stack: Vec<&'a Context>,
+    // With each context's id, for `pattern_runs`; the one it
+    // started from has none, since `context_iter` is handed only the context.
+    ctx_stack: Vec<(Option<ContextId>, &'a Context)>,
     index_stack: Vec<usize>,
 }
 
@@ -198,7 +228,21 @@ pub enum ContextReference {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum MatchOperation {
-    Push(Vec<ContextReference>),
+    /// Pushes `ctx_refs`, after first popping `pop_count` contexts.
+    ///
+    /// `pop_count` is new, and it is not a `Set`. Sublime
+    /// documents the difference — "for `push`, `embed` and `branch` actions, the
+    /// pop treats the match as if it were a lookahead, which means the match
+    /// will not receive the `meta_scope` of the contexts that are popped",
+    /// whereas a `set` gives the match the meta scopes of both. The stack effect
+    /// is identical, so only the trigger token's scopes tell them apart, which
+    /// is why they need to be different variants rather than one with a count.
+    /// `pop_count == 0` is an ordinary `push:`.
+    Push {
+        ctx_refs: Vec<ContextReference>,
+        #[serde(default)]
+        pop_count: usize,
+    },
     /// Pops `pop_count` contexts off the stack, then pushes `ctx_refs`.
     /// A plain `set:` is `pop_count == 1`; `pop: N + set:` is `pop_count == N`.
     Set {
@@ -241,6 +285,27 @@ impl<'a> Iterator for MatchIter<'a> {
     type Item = (&'a Context, usize);
 
     fn next(&mut self) -> Option<(&'a Context, usize)> {
+        self.next_with_id()
+            .map(|(_, context, index)| (context, index))
+    }
+}
+
+impl<'a> MatchIter<'a> {
+    /// An `include` of a context the walk is already inside adds only
+    /// patterns the walk yields anyway, and following it never ends (#709).
+    fn enter(&mut self, id: ContextId, context: &'a Context) {
+        if self
+            .ctx_stack
+            .iter()
+            .any(|(_, open)| std::ptr::eq(*open, context))
+        {
+            return;
+        }
+        self.ctx_stack.push((Some(id), context));
+        self.index_stack.push(0);
+    }
+
+    fn next_with_id(&mut self) -> Option<(Option<ContextId>, &'a Context, usize)> {
         loop {
             if self.ctx_stack.is_empty() {
                 return None;
@@ -250,41 +315,54 @@ impl<'a> Iterator for MatchIter<'a> {
             // use std::thread::sleep_ms;
             // sleep_ms(500);
             let last_index = self.ctx_stack.len() - 1;
-            let context = self.ctx_stack[last_index];
+            let (id, context) = self.ctx_stack[last_index];
             let index = self.index_stack[last_index];
             self.index_stack[last_index] = index + 1;
             if index < context.patterns.len() {
                 match context.patterns[index] {
                     Pattern::Match(_) => {
-                        return Some((context, index));
+                        return Some((id, context, index));
                     }
                     Pattern::Include(ref ctx_ref) => {
-                        let ctx_ptr = match *ctx_ref {
-                            ContextReference::Direct(ref context_id) => {
-                                self.syntax_set.get_context(context_id).unwrap()
-                            }
-                            _ => return self.next(), // skip this and move onto the next one
+                        let (context_id, ctx_ptr) = match *ctx_ref {
+                            ContextReference::Direct(ref context_id) => (
+                                *context_id,
+                                self.syntax_set.get_context(context_id).unwrap(),
+                            ),
+                            _ => return self.next_with_id(), // skip this and move onto the next one
                         };
-                        self.ctx_stack.push(ctx_ptr);
-                        self.index_stack.push(0);
+                        self.enter(context_id, ctx_ptr);
                     }
                     Pattern::IncludeWithPrototype(ref ctx_ref) => {
                         let context_id = match *ctx_ref {
                             ContextReference::Direct(ref id) => id,
-                            _ => return self.next(),
+                            _ => return self.next_with_id(),
                         };
                         let ctx_ptr = self.syntax_set.get_context(context_id).unwrap();
+                        // The included context goes on first,
+                        // and the prototype on top of it. `ctx_stack` is a
+                        // stack — `next` reads its *last* entry — so whatever
+                        // is pushed last is iterated first, and pushing the
+                        // prototype first put its patterns after every one of
+                        // the included context's. A prototype outranks the
+                        // context it is attached to (`find_best_match` chains
+                        // `cur_prototype` before `cur_context` for exactly
+                        // that reason), and at an equal start position the
+                        // earlier pattern wins, so the order was the whole
+                        // difference: HAML's `- include:
+                        // scope:source.ruby.rails.embedded.haml` with
+                        // `apply_prototype: true` never saw that syntax's
+                        // prototype rule for a line-ending `|`, and Ruby's
+                        // bitwise-or rule took it instead.
+                        //
                         // Also include the external syntax's prototype if the context allows it
+                        self.enter(*context_id, ctx_ptr);
                         if ctx_ptr.meta_include_prototype.unwrap_or(true) {
                             if let Some(ref proto_id) = ctx_ptr.prototype {
                                 let proto_ctx = self.syntax_set.get_context(proto_id).unwrap();
-                                // Push prototype first (it will be iterated first)
-                                self.ctx_stack.push(proto_ctx);
-                                self.index_stack.push(0);
+                                self.enter(*proto_id, proto_ctx);
                             }
                         }
-                        self.ctx_stack.push(ctx_ptr);
-                        self.index_stack.push(0);
                     }
                 }
             } else {
@@ -302,9 +380,43 @@ impl<'a> Iterator for MatchIter<'a> {
 pub fn context_iter<'a>(syntax_set: &'a SyntaxSet, context: &'a Context) -> MatchIter<'a> {
     MatchIter {
         syntax_set,
-        ctx_stack: vec![context],
+        ctx_stack: vec![(None, context)],
         index_stack: vec![0],
     }
+}
+
+/// What [`context_iter`] would walk from the context at `id`,
+/// as runs of consecutive patterns, worked out once and kept on the context.
+///
+/// Walking it again for every token was a fifth of the parse: two `Vec`s and
+/// a lookup per `include`, for an order that cannot change once linked.
+pub(crate) fn pattern_runs(
+    syntax_set: &SyntaxSet,
+    id: ContextId,
+) -> Result<&[PatternRun], ParsingError> {
+    let context = syntax_set.get_context(&id)?;
+    Ok(context.runs.0.get_or_init(|| {
+        let mut walk = MatchIter {
+            syntax_set,
+            ctx_stack: vec![(Some(id), context)],
+            index_stack: vec![0],
+        };
+        let mut runs: Vec<PatternRun> = Vec::new();
+        while let Some((at, _, index)) = walk.next_with_id() {
+            // Only the context the walk started from has no id, and it is `id`.
+            let at = at.unwrap_or(id);
+            let index = index as u32;
+            match runs.last_mut() {
+                Some(run) if run.context == at && run.to == index => run.to += 1,
+                _ => runs.push(PatternRun {
+                    context: at,
+                    from: index,
+                    to: index + 1,
+                }),
+            }
+        }
+        runs.into_boxed_slice()
+    }))
 }
 
 impl Context {
@@ -410,7 +522,10 @@ impl MatchPattern {
             region.pos(i).map(|(start, end)| escape(&text[start..end]))
         });
 
-        Regex::new(new_regex)
+        // No prefilter. This pattern is rebuilt at every
+        // token it is tried at, so working one out costs a `regex-syntax`
+        // parse per token to save at most a single search.
+        Regex::new_unfiltered(new_regex)
     }
 
     pub fn regex(&self) -> &Regex {
