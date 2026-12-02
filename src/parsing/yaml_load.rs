@@ -37,6 +37,9 @@ pub enum ParseSyntaxError {
     /// Maybe use Sublime Text to figure it out.
     #[error("Type mismatch")]
     TypeMismatch,
+    /// A `{{variable}}` expands back to itself, directly or through other variables
+    #[error("Variable '{0}' expands to itself")]
+    VariableCycle(String),
 }
 
 fn get_key<'a, R, F: FnOnce(&'a Yaml) -> Option<R>>(
@@ -196,8 +199,9 @@ impl SyntaxDefinition {
             first_line_match: get_key(h, "first_line_match", |x| x.as_str())
                 .ok()
                 .map(|s| {
-                    let regex = Self::resolve_variables(s, &state);
-                    Self::try_compile_regex(&regex).map(|()| regex)
+                    let regex = Self::resolve_variables(s, &state)?;
+                    Self::try_compile_regex(&regex)?;
+                    Ok(regex)
                 })
                 .transpose()?,
             hidden: get_key(h, "hidden", |x| x.as_bool()).unwrap_or(false),
@@ -556,7 +560,9 @@ impl SyntaxDefinition {
         if y.as_vec().is_some_and(|v| {
             !v.is_empty()
                 && (v[0].as_str().is_some()
-                    || (v[0].as_vec().is_some() && v[0].as_vec().unwrap()[0].as_hash().is_some()))
+                    || v[0].as_vec().is_some_and(|inner| {
+                        inner.first().is_some_and(|item| item.as_hash().is_some())
+                    }))
         }) {
             // this works because Result implements FromIterator to handle the errors
             y.as_vec()
@@ -571,7 +577,7 @@ impl SyntaxDefinition {
     }
 
     fn parse_regex(raw_regex: &str, state: &ParserState<'_>) -> Result<String, ParseSyntaxError> {
-        let regex = Self::resolve_variables(raw_regex, state);
+        let regex = Self::resolve_variables(raw_regex, state)?;
         let regex = replace_posix_char_classes(regex);
         let regex = if state.lines_include_newline {
             regex_for_newlines(regex)
@@ -587,37 +593,16 @@ impl SyntaxDefinition {
         Ok(regex)
     }
 
-    fn resolve_variables(raw_regex: &str, state: &ParserState<'_>) -> String {
-        let mut result = String::new();
-        let mut index = 0;
-        let mut region = Region::new();
-        while state.variable_regex.search(
+    fn resolve_variables(
+        raw_regex: &str,
+        state: &ParserState<'_>,
+    ) -> Result<String, ParseSyntaxError> {
+        expand_variables(
             raw_regex,
-            index,
-            raw_regex.len(),
-            Some(&mut region),
-            true,
-        ) {
-            let (begin, end) = region.pos(0).unwrap();
-
-            result.push_str(&raw_regex[index..begin]);
-
-            let var_pos = region.pos(1).unwrap();
-            let var_name = &raw_regex[var_pos.0..var_pos.1];
-            let var_raw = state
-                .variables
-                .get(var_name)
-                .map(String::as_ref)
-                .unwrap_or("");
-            let var_resolved = Self::resolve_variables(var_raw, state);
-            result.push_str(&var_resolved);
-
-            index = end;
-        }
-        if index < raw_regex.len() {
-            result.push_str(&raw_regex[index..]);
-        }
-        result
+            &state.variable_regex,
+            &|name| state.variables.get(name).map(String::as_str),
+            &mut Vec::new(),
+        )
     }
 
     fn try_compile_regex(regex_str: &str) -> Result<(), ParseSyntaxError> {
@@ -742,7 +727,7 @@ pub(crate) fn re_resolve_regex(
         variables,
         variable_regex: &variable_regex,
     };
-    let regex = re_resolve_variables(raw, &state);
+    let regex = re_resolve_variables(raw, &state)?;
     let regex = replace_posix_char_classes(regex);
     let regex = if lines_include_newline {
         regex_for_newlines(regex)
@@ -758,25 +743,41 @@ struct ReResolveState<'a> {
     variable_regex: &'a Regex,
 }
 
-fn re_resolve_variables(raw_regex: &str, state: &ReResolveState<'_>) -> String {
+fn re_resolve_variables(
+    raw_regex: &str,
+    state: &ReResolveState<'_>,
+) -> Result<String, ParseSyntaxError> {
+    expand_variables(
+        raw_regex,
+        state.variable_regex,
+        &|name| state.variables.get(name).map(String::as_str),
+        &mut Vec::new(),
+    )
+}
+
+/// Replace `{{name}}` from `lookup`. A name already being expanded is a cycle.
+fn expand_variables<'a>(
+    raw_regex: &str,
+    variable_regex: &Regex,
+    lookup: &impl Fn(&str) -> Option<&'a str>,
+    stack: &mut Vec<String>,
+) -> Result<String, ParseSyntaxError> {
     let mut result = String::new();
     let mut index = 0;
     let mut region = Region::new();
-    while state
-        .variable_regex
-        .search(raw_regex, index, raw_regex.len(), Some(&mut region), true)
-    {
+    while variable_regex.search(raw_regex, index, raw_regex.len(), Some(&mut region), true) {
         let (begin, end) = region.pos(0).unwrap();
         result.push_str(&raw_regex[index..begin]);
 
         let var_pos = region.pos(1).unwrap();
         let var_name = &raw_regex[var_pos.0..var_pos.1];
-        let var_raw = state
-            .variables
-            .get(var_name)
-            .map(String::as_ref)
-            .unwrap_or("");
-        let var_resolved = re_resolve_variables(var_raw, state);
+        if stack.iter().any(|seen| seen == var_name) {
+            return Err(ParseSyntaxError::VariableCycle(var_name.to_owned()));
+        }
+        let var_raw = lookup(var_name).unwrap_or("");
+        stack.push(var_name.to_owned());
+        let var_resolved = expand_variables(var_raw, variable_regex, lookup, stack)?;
+        stack.pop();
         result.push_str(&var_resolved);
 
         index = end;
@@ -784,7 +785,7 @@ fn re_resolve_variables(raw_regex: &str, state: &ReResolveState<'_>) -> String {
     if index < raw_regex.len() {
         result.push_str(&raw_regex[index..]);
     }
-    result
+    Ok(result)
 }
 
 /// Drop the captures naming a group that does not consume.
@@ -1850,8 +1851,122 @@ mod tests {
         match &main.patterns[0] {
             Pattern::Match(mp) => {
                 assert_eq!(mp.raw_regex_str.as_deref(), Some("{{ident}}"));
+                assert_eq!(mp.regex().regex_str(), "[a-z]+");
             }
             _ => panic!("Expected Match pattern"),
         }
+    }
+
+    #[test]
+    fn empty_inner_push_or_set_list_is_an_error() {
+        for key in ["push", "set"] {
+            let err = SyntaxDefinition::load_from_str(
+                &format!(
+                    r#"
+                    name: Empty
+                    scope: source.empty
+                    contexts:
+                      main:
+                        - match: 'a'
+                          {key}:
+                            - []
+                    "#
+                ),
+                false,
+                None,
+            );
+            assert!(
+                matches!(err, Err(ParseSyntaxError::TypeMismatch)),
+                "{key} of an empty list panicked or loaded: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn variable_that_expands_to_itself_is_an_error() {
+        let err = SyntaxDefinition::load_from_str(
+            r#"
+            name: Cycle
+            scope: source.cycle
+            variables:
+              loop: '{{loop}}'
+            contexts:
+              main:
+                - match: '{{loop}}'
+            "#,
+            false,
+            None,
+        )
+        .expect_err("a variable that names itself must not load");
+        assert!(
+            err.to_string().contains("loop"),
+            "error should name the variable, got {err}"
+        );
+    }
+
+    #[test]
+    fn variables_that_expand_through_each_other_are_an_error() {
+        let err = SyntaxDefinition::load_from_str(
+            r#"
+            name: Cycle
+            scope: source.cycle
+            variables:
+              a: '{{b}}'
+              b: '{{a}}'
+            contexts:
+              main:
+                - match: '{{a}}'
+            "#,
+            false,
+            None,
+        )
+        .expect_err("variables that name each other must not load");
+        assert!(
+            err.to_string().contains("expands to itself"),
+            "expected a cycle error, got {err}"
+        );
+    }
+
+    #[test]
+    fn extends_cyclic_variable_does_not_hang() {
+        let base = SyntaxDefinition::load_from_str(
+            r#"
+            name: Base
+            scope: source.base
+            variables:
+              loop: '{{loop}}'
+            contexts:
+              main: []
+            "#,
+            true,
+            None,
+        )
+        .unwrap();
+        let child = SyntaxDefinition::load_from_str(
+            r#"
+            name: Child
+            scope: source.child
+            extends: Base.sublime-syntax
+            contexts:
+              main:
+                - match: '{{loop}}'
+            "#,
+            true,
+            None,
+        )
+        .unwrap();
+        let mut builder = crate::parsing::SyntaxSetBuilder::new();
+        builder.add(base);
+        builder.add(child);
+        let ss = builder.build();
+        let child = ss.find_syntax_by_name("Child").unwrap();
+        assert!(child.hidden);
+        assert!(
+            ss.warnings()
+                .iter()
+                .any(|warning| warning.contains("expands to itself")),
+            "warnings: {:?}",
+            ss.warnings()
+        );
     }
 }
