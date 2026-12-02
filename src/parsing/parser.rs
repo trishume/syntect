@@ -607,7 +607,7 @@ fn summed_push_clear(
 
 /// How many non-consuming `push`, `set`, `branch` or `embed` actions Sublime Text
 /// takes at one position, retries after a `fail` included, before it abandons the
-/// rest of the line. Pops are free.
+/// rest of the line. A pop that removes a frame is free. `pop: 0` removes nothing.
 const NON_CONSUMING_ACTION_LIMIT: usize = 33;
 
 /// Counts one zero-width action at `position`; false once the limit is passed.
@@ -1380,6 +1380,17 @@ impl ParseState {
             // Stop where Sublime Text stops: the rest of the line stays
             // unread, and the next line starts from the context reached here.
             let match_start = reg_match.regions.pos(0).unwrap().0;
+            // `pop: 0`, or a pop when only the root frame is left, does not
+            // change the stack. A zero-width match then repeats forever.
+            if match_start == match_end
+                && match match_pattern.operation {
+                    MatchOperation::Pop(0) => true,
+                    MatchOperation::Pop(_) if self.stack.len() <= 1 => true,
+                    _ => false,
+                }
+            {
+                return Ok(false);
+            }
             if match_start == match_end
                 && matches!(
                     match_pattern.operation,
@@ -1846,6 +1857,9 @@ impl ParseState {
                 pop_count,
             } = pat.operation
             {
+                if alternatives.is_empty() {
+                    return Ok(false);
+                }
                 // Snapshot current state.
                 //
                 // NOTE on field naming: `match_start` here stores the
@@ -2190,9 +2204,7 @@ impl ParseState {
 
         // For pop + branch: re-pop the contexts (snapshot was taken pre-pop).
         if pop_count > 0 {
-            for _ in 0..pop_count {
-                self.stack.pop();
-            }
+            self.pop_frames(pop_count, false);
         }
 
         // Push the next alternative onto the stack.
@@ -3338,6 +3350,15 @@ impl ParseState {
         Ok(())
     }
 
+    /// Pop up to `n` frames. `keep_one` leaves the root frame in place.
+    fn pop_frames(&mut self, n: usize, keep_one: bool) {
+        let floor = usize::from(keep_one);
+        let n = n.min(self.stack.len().saturating_sub(floor));
+        for _ in 0..n {
+            self.stack.pop();
+        }
+    }
+
     /// Returns true if the stack was changed
     fn perform_op(
         &mut self,
@@ -3359,9 +3380,7 @@ impl ParseState {
                 // *not* carried forward the way `Set` carries them: a `push` is
                 // entering a new context, not replacing the one being left.
                 if pop_count > 0 {
-                    for _ in 0..pop_count {
-                        self.stack.pop();
-                    }
+                    self.pop_frames(pop_count, false);
                     let final_len = self.stack.len() + ctx_refs.len();
                     // see `branch_point_is_live`. This is
                     // where a `pop: N + branch:` threw away the branch point it
@@ -3385,9 +3404,7 @@ impl ParseState {
                     // scopes are on the escape, and nothing on the stack will
                     // be able to say so by then.
                     embed_holder = self.stack.last().map(|l| (l.context, l.mcs_skipped));
-                    for _ in 0..pop_count {
-                        self.stack.pop();
-                    }
+                    self.pop_frames(pop_count, false);
                     // see `branch_point_is_live`. Against the
                     // length *before* the contexts go on, as upstream has it —
                     // widening this to the post-push length the way the `push`
@@ -3410,7 +3427,7 @@ impl ParseState {
                 // was initially applied) is popped off. With `pop: N + set:`
                 // (pop_count > 1), the topmost popped frame's prototypes are
                 // what carry forward onto the new push.
-                let pops = pop_count.max(1);
+                let pops = pop_count.max(1).min(self.stack.len());
                 let old_proto_ids = self.stack.pop().map(|s| s.prototypes);
                 for _ in 1..pops {
                     self.stack.pop();
@@ -3427,9 +3444,9 @@ impl ParseState {
                 (ctx_refs, old_proto_ids, false)
             }
             MatchOperation::Pop(n) => {
-                for _ in 0..n {
-                    self.stack.pop();
-                }
+                // Leave the root frame. Popping it made the next token
+                // subtract from an empty stack.
+                self.pop_frames(n, true);
                 // Invalidate branch points whose alternative this pop took
                 // away. see `branch_point_is_live`.
                 let stack_len = self.stack.len();
@@ -8436,5 +8453,83 @@ contexts:
             }
         }
         assert!(pauses > 0, "nothing paused");
+    }
+
+    #[test]
+    fn negative_pop_is_a_load_error() {
+        let err = SyntaxDefinition::load_from_str(
+            r#"
+            name: Neg
+            scope: source.neg
+            contexts:
+              main:
+                - match: 'a'
+                  pop: -1
+            "#,
+            true,
+            None,
+        );
+        assert!(err.is_err(), "pop: -1 must not load, got {err:?}");
+    }
+
+    #[test]
+    fn empty_branch_list_is_a_load_error() {
+        let err = SyntaxDefinition::load_from_str(
+            r#"
+            name: EmptyBranch
+            scope: source.empty-branch
+            contexts:
+              main:
+                - match: 'a'
+                  branch_point: bp
+                  branch: []
+            "#,
+            true,
+            None,
+        );
+        assert!(
+            err.is_err(),
+            "an empty branch list must not load, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn pop_past_the_stack_does_not_panic() {
+        let syntax = SyntaxDefinition::load_from_str(
+            r#"
+            name: DeepPop
+            scope: source.deep-pop
+            contexts:
+              main:
+                - match: 'a'
+                  pop: 5
+            "#,
+            true,
+            None,
+        )
+        .unwrap();
+        let ss = link(syntax);
+        let mut state = ParseState::new(&ss.syntaxes()[0]);
+        state.parse_line("a\n", &ss).expect("pop past the stack");
+    }
+
+    #[test]
+    fn zero_width_pop_zero_returns() {
+        let syntax = SyntaxDefinition::load_from_str(
+            r#"
+            name: Pop0
+            scope: source.pop0
+            contexts:
+              main:
+                - match: ''
+                  pop: 0
+            "#,
+            true,
+            None,
+        )
+        .unwrap();
+        let ss = link(syntax);
+        let mut state = ParseState::new(&ss.syntaxes()[0]);
+        state.parse_line("a\n", &ss).expect("zero-width pop 0");
     }
 }

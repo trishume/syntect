@@ -39,6 +39,10 @@ pub enum ParseSyntaxError {
     TypeMismatch,
 }
 
+fn pop_count_from_yaml(count: i64) -> Result<usize, ParseSyntaxError> {
+    usize::try_from(count).map_err(|_| ParseSyntaxError::TypeMismatch)
+}
+
 fn get_key<'a, R, F: FnOnce(&'a Yaml) -> Option<R>>(
     map: &'a Hash,
     key: &'static str,
@@ -373,6 +377,7 @@ impl SyntaxDefinition {
                 _ => None,
             })
         }) {
+            let pop_count = pop_count_from_yaml(y)?;
             // Thanks @wbond for letting me know this is the correct way to check for captures
             has_captures = state
                 .backref_regex
@@ -380,8 +385,11 @@ impl SyntaxDefinition {
             // In Sublime Text, `pop: N` + `embed:` pops N contexts then pushes
             // the embedded syntax with escape priority.
             if get_key(map, "embed", Some).is_ok() {
-                Self::parse_embed_op(map, state, contexts, namer, y as usize)?
+                Self::parse_embed_op(map, state, contexts, namer, pop_count)?
             } else if let Ok(b) = get_key(map, "branch", |x| x.as_vec()) {
+                if b.is_empty() {
+                    return Err(ParseSyntaxError::TypeMismatch);
+                }
                 let branch_point = get_key(map, "branch_point", |x| x.as_str())?;
                 let alternatives: Vec<ContextReference> = b
                     .iter()
@@ -392,13 +400,13 @@ impl SyntaxDefinition {
                 MatchOperation::Branch {
                     name: branch_point.to_owned(),
                     alternatives,
-                    pop_count: y as usize,
+                    pop_count,
                 }
             } else if let Ok(s) = get_key(map, "set", Some) {
                 // `pop: N + set: X` pops N contexts then pushes X.
                 MatchOperation::Set {
                     ctx_refs: SyntaxDefinition::parse_pushargs(s, state, contexts, namer)?,
-                    pop_count: y as usize,
+                    pop_count,
                 }
             } else if let Ok(s) = get_key(map, "push", Some) {
                 // `pop: N + push: X`, which was read as a bare
@@ -410,10 +418,10 @@ impl SyntaxDefinition {
                 // `pop: 2 + push:` parameter lists. Upstream's #667.
                 MatchOperation::Push {
                     ctx_refs: SyntaxDefinition::parse_pushargs(s, state, contexts, namer)?,
-                    pop_count: y as usize,
+                    pop_count,
                 }
             } else {
-                MatchOperation::Pop(y as usize)
+                MatchOperation::Pop(pop_count)
             }
         } else if let Ok(y) = get_key(map, "push", Some) {
             MatchOperation::Push {
@@ -426,6 +434,9 @@ impl SyntaxDefinition {
                 pop_count: 1,
             }
         } else if let Ok(y) = get_key(map, "branch", |x| x.as_vec()) {
+            if y.is_empty() {
+                return Err(ParseSyntaxError::TypeMismatch);
+            }
             let branch_point = get_key(map, "branch_point", |x| x.as_str())?;
             let alternatives: Vec<ContextReference> = y
                 .iter()
