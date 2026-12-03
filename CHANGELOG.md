@@ -26,6 +26,7 @@
 - Gracefully skip syntax files that fail to load and hide syntaxes with unresolved `extends` parents [#610]
 - Add `warnings()` API on `SyntaxSetBuilder` and `SyntaxSet` to replace `eprintln!` warnings with programmatic access [#619]
 - Add `ParseState::parse_line_with_limit` and `ParseState::parse_line_with_timeout`, which return an error instead of continuing once a line has taken more than the given number of tokens or time [#202]
+- Add `SyntaxSet::forget_contexts`, `SyntaxSet::forget_all_contexts` and `SyntaxSet::is_materialized`, so a long-running process can drop the unpacked contexts and compiled regexes of syntaxes it no longer uses
 - Pass every syntax test in `testdata/Packages`, bumped to v4206-2, on both regex engines: 414 failing columns and eight panics before. Fixes [#59] and [#631] [#705]
 - Fix the parser's `branch`/`fail` and cross-line replay, `extends` and prototypes, `pop: N` combined with `set`, `push`, `branch` or `embed`, the order of `clear_scopes`, `embed`/`escape`, and the `version: 1` behaviours [#705]
 - Fix hangs on Perl POD sections ([#650]), non-consuming multi-context `push` and `set` ([#656], [#712]) and include cycles ([#709]) [#705]
