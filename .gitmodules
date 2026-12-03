@@ -10,3 +10,8 @@
 [submodule "testdata/spacegray"]
 	path = testdata/spacegray
 	url = https://github.com/kkga/spacegray.git
+[submodule "testdata/bat"]
+	path = testdata/bat
+	url = https://github.com/sharkdp/bat
+	shallow = true
+	update = none

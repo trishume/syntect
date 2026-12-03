@@ -1,0 +1,15 @@
+0a1,2
+> warning	skipping "testdata/bat/assets/syntaxes/02_Extra/Elixir/Regular Expressions (Elixir).sublime-syntax": testdata/bat/assets/syntaxes/02_Extra/Elixir/Regular Expressions (Elixir).sublime-syntax: Error while compiling regex '(?=(\\x\h\h?|\\x{\h+}|\\[0-7]{1,3}|\o{[0-7]+}|\\c\p{ascii}|\\.|[^\\])-(?!])\g<1>)': Parsing error at position 35: Invalid escape: \o
+> warning	skipping "testdata/bat/assets/syntaxes/02_Extra/hosts/hosts.sublime-syntax": testdata/bat/assets/syntaxes/02_Extra/hosts/hosts.sublime-syntax: Error while compiling regex '([\w.-]{254,})(\.)?(?=[ \t#]|(?m:$))': Error compiling regex: Regex error: error building NFA
+133d134
+< syntax	Hosts File
+243d243
+< syntax	Regular Expressions (Elixir)
+646c646
+< file	testdata/bat/tests/syntax-tests/source/Fortran (Modern)/test_savetxt.f90	Fortran (Modern)	119	2cd7ccea1c07134f
+---
+> file	testdata/bat/tests/syntax-tests/source/Fortran (Modern)/test_savetxt.f90	Fortran (Modern)	119	4e1caca8c5d8ef1a
+669c669
+< file	testdata/bat/tests/syntax-tests/source/Hosts/hosts	Hosts File	8	63f730a0fd920371
+---
+> unmatched	testdata/bat/tests/syntax-tests/source/Hosts/hosts

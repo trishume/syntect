@@ -107,6 +107,7 @@ jobs:
         make assets
         make syntest
         make syntest-fancy
+        make engines
     - name: Docs
       run: |
         cargo doc
