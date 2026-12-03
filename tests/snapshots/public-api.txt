@@ -736,7 +736,7 @@ impl serde_core::ser::Serialize for syntect::parsing::syntax_definition::Pattern
 pub fn syntect::parsing::syntax_definition::Pattern::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::syntax_definition::Pattern
 pub fn syntect::parsing::syntax_definition::Pattern::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl !core::marker::Freeze for syntect::parsing::syntax_definition::Pattern
+impl core::marker::Freeze for syntect::parsing::syntax_definition::Pattern
 impl core::marker::Send for syntect::parsing::syntax_definition::Pattern
 impl core::marker::Sync for syntect::parsing::syntax_definition::Pattern
 impl core::marker::Unpin for syntect::parsing::syntax_definition::Pattern
@@ -810,7 +810,7 @@ impl serde_core::ser::Serialize for syntect::parsing::syntax_definition::EscapeI
 pub fn syntect::parsing::syntax_definition::EscapeInfo::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::syntax_definition::EscapeInfo
 pub fn syntect::parsing::syntax_definition::EscapeInfo::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl !core::marker::Freeze for syntect::parsing::syntax_definition::EscapeInfo
+impl core::marker::Freeze for syntect::parsing::syntax_definition::EscapeInfo
 impl core::marker::Send for syntect::parsing::syntax_definition::EscapeInfo
 impl core::marker::Sync for syntect::parsing::syntax_definition::EscapeInfo
 impl core::marker::Unpin for syntect::parsing::syntax_definition::EscapeInfo
@@ -851,7 +851,7 @@ impl serde_core::ser::Serialize for syntect::parsing::syntax_definition::MatchPa
 pub fn syntect::parsing::syntax_definition::MatchPattern::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::syntax_definition::MatchPattern
 pub fn syntect::parsing::syntax_definition::MatchPattern::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl !core::marker::Freeze for syntect::parsing::syntax_definition::MatchPattern
+impl core::marker::Freeze for syntect::parsing::syntax_definition::MatchPattern
 impl core::marker::Send for syntect::parsing::syntax_definition::MatchPattern
 impl core::marker::Sync for syntect::parsing::syntax_definition::MatchPattern
 impl core::marker::Unpin for syntect::parsing::syntax_definition::MatchPattern
@@ -1093,7 +1093,7 @@ pub fn syntect::parsing::Regex::regex_str(&self) -> &str
 pub fn syntect::parsing::Regex::search(&self, text: &str, begin: usize, end: usize, region: core::option::Option<&mut syntect::parsing::Region>, allow_empty: bool) -> bool
 pub fn syntect::parsing::Regex::try_compile(regex_str: &str) -> core::option::Option<alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)>>
 impl core::clone::Clone for syntect::parsing::Regex
-pub fn syntect::parsing::Regex::clone(&self) -> Self
+pub fn syntect::parsing::Regex::clone(&self) -> syntect::parsing::Regex
 impl core::cmp::Eq for syntect::parsing::Regex
 impl core::cmp::PartialEq for syntect::parsing::Regex
 pub fn syntect::parsing::Regex::eq(&self, other: &syntect::parsing::Regex) -> bool
@@ -1103,7 +1103,7 @@ impl serde_core::ser::Serialize for syntect::parsing::Regex
 pub fn syntect::parsing::Regex::serialize<S>(&self, serializer: S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error> where S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::Regex
 pub fn syntect::parsing::Regex::deserialize<D>(deserializer: D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error> where D: serde_core::de::Deserializer<'de>
-impl !core::marker::Freeze for syntect::parsing::Regex
+impl core::marker::Freeze for syntect::parsing::Regex
 impl core::marker::Send for syntect::parsing::Regex
 impl core::marker::Sync for syntect::parsing::Regex
 impl core::marker::Unpin for syntect::parsing::Regex

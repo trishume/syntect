@@ -1,7 +1,8 @@
 use serde::de::{Deserialize, Deserializer};
 use serde::ser::{Serialize, Serializer};
+use std::collections::HashMap;
 use std::error::Error;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 /// An abstraction for regex patterns.
 ///
@@ -23,9 +24,25 @@ use std::sync::OnceLock;
 /// searched. It is a *necessary* condition only — a hit still runs the real
 /// engine — so nothing it says can add a match, and a debug build checks every
 /// rejection against the engine it skipped (see [`Regex::search`]).
-#[derive(Debug)]
+///
+/// ### One compiled regex per pattern string
+///
+/// A set repeats its patterns: variables, `extends`, and families of syntaxes
+/// such as JavaScript's and SQL's. Sublime's and `bat`'s definitions hold
+/// about four patterns for every distinct string, and a compiled Oniguruma
+/// regex is a few kilobytes. So a deserialized regex — which is every one a
+/// built set holds, since contexts are kept as bytes until first used — is
+/// shared with every other live one of the same string, through `interned`,
+/// and is compiled once for all of them. A clone shares it too.
+#[derive(Debug, Clone)]
 pub struct Regex {
-    regex_str: String,
+    inner: Arc<Compiled>,
+}
+
+#[derive(Debug)]
+struct Compiled {
+    /// Shared with the key it is filed under in `interned`'s table.
+    regex_str: Arc<str>,
     regex: OnceLock<regex_impl::Regex>,
     prefilter: OnceLock<Option<Box<Prefilter>>>,
     /// Lazily-compiled variant that won't match zero-length strings.
@@ -45,6 +62,25 @@ pub struct Regex {
 /// Built once per pattern, on first search, from the pattern string rather
 /// than from the compiled regex — the engine is Oniguruma and does not offer
 /// this, and `regex-syntax` is already here to pre-test patterns.
+/// Every live deserialized regex, by its string. Weak, so a set dropped takes
+/// its regexes with it; a dead entry is replaced the next time its string
+/// comes back, so the table never holds more than the strings ever loaded.
+fn interned(regex_str: String) -> Regex {
+    static TABLE: OnceLock<Mutex<HashMap<Arc<str>, Weak<Compiled>>>> = OnceLock::new();
+    // An entry is one insert, so a lock poisoned by a panic elsewhere still
+    // guards a consistent map.
+    let mut table = TABLE
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(inner) = table.get(regex_str.as_str()).and_then(Weak::upgrade) {
+        return Regex { inner };
+    }
+    let regex = Regex::new(regex_str);
+    table.insert(regex.inner.regex_str.clone(), Arc::downgrade(&regex.inner));
+    regex
+}
+
 #[derive(Debug)]
 enum Prefilter {
     /// One required prefix: the common case, and the cheapest.
@@ -201,10 +237,12 @@ impl Regex {
     /// return a result.
     pub fn new(regex_str: String) -> Self {
         Self {
-            regex_str,
-            regex: OnceLock::new(),
-            regex_not_empty: OnceLock::new(),
-            prefilter: OnceLock::new(),
+            inner: Arc::new(Compiled {
+                regex_str: regex_str.into(),
+                regex: OnceLock::new(),
+                regex_not_empty: OnceLock::new(),
+                prefilter: OnceLock::new(),
+            }),
         }
     }
 
@@ -220,10 +258,12 @@ impl Regex {
         let prefilter = OnceLock::new();
         let _ = prefilter.set(None);
         Self {
-            regex_str,
-            regex: OnceLock::new(),
-            regex_not_empty: OnceLock::new(),
-            prefilter,
+            inner: Arc::new(Compiled {
+                regex_str: regex_str.into(),
+                regex: OnceLock::new(),
+                regex_not_empty: OnceLock::new(),
+                prefilter,
+            }),
         }
     }
 
@@ -234,7 +274,7 @@ impl Regex {
 
     /// Return the regex pattern.
     pub fn regex_str(&self) -> &str {
-        &self.regex_str
+        &self.inner.regex_str
     }
 
     /// Check if the regex matches the given text.
@@ -278,7 +318,7 @@ impl Regex {
                 debug_assert!(
                     !self.regex().search(text, begin, end, None),
                     "prefilter rejected a line the engine matches: {:?}",
-                    self.regex_str
+                    self.inner.regex_str
                 );
                 return false;
             }
@@ -308,38 +348,30 @@ impl Regex {
     }
 
     fn prefilter(&self) -> Option<&Prefilter> {
-        self.prefilter
-            .get_or_init(|| Prefilter::extract(&self.regex_str).map(Box::new))
+        self.inner
+            .prefilter
+            .get_or_init(|| Prefilter::extract(&self.inner.regex_str).map(Box::new))
             .as_deref()
     }
 
     fn regex(&self) -> &regex_impl::Regex {
-        self.regex.get_or_init(|| {
-            regex_impl::Regex::new(&self.regex_str).expect("regex string should be pre-tested")
+        self.inner.regex.get_or_init(|| {
+            regex_impl::Regex::new(&self.inner.regex_str)
+                .expect("regex string should be pre-tested")
         })
     }
 
     fn regex_not_empty(&self) -> Option<&regex_impl::Regex> {
-        self.regex_not_empty
-            .get_or_init(|| regex_impl::Regex::new_find_not_empty(&self.regex_str).ok())
+        self.inner
+            .regex_not_empty
+            .get_or_init(|| regex_impl::Regex::new_find_not_empty(&self.inner.regex_str).ok())
             .as_ref()
-    }
-}
-
-impl Clone for Regex {
-    fn clone(&self) -> Self {
-        Regex {
-            regex_str: self.regex_str.clone(),
-            regex: OnceLock::new(),
-            regex_not_empty: OnceLock::new(),
-            prefilter: OnceLock::new(),
-        }
     }
 }
 
 impl PartialEq for Regex {
     fn eq(&self, other: &Regex) -> bool {
-        self.regex_str == other.regex_str
+        self.inner.regex_str == other.inner.regex_str
     }
 }
 
@@ -350,7 +382,7 @@ impl Serialize for Regex {
     where
         S: Serializer,
     {
-        serializer.serialize_str(&self.regex_str)
+        serializer.serialize_str(&self.inner.regex_str)
     }
 }
 
@@ -360,7 +392,7 @@ impl<'de> Deserialize<'de> for Regex {
         D: Deserializer<'de>,
     {
         let regex_str = String::deserialize(deserializer)?;
-        Ok(Regex::new(regex_str))
+        Ok(interned(regex_str))
     }
 }
 
@@ -559,9 +591,31 @@ mod tests {
     fn caches_compiled_regex() {
         let regex = Regex::new(String::from(r"\w+"));
 
-        assert!(regex.regex.get().is_none());
+        assert!(regex.inner.regex.get().is_none());
         assert!(regex.is_match("test"));
-        assert!(regex.regex.get().is_some());
+        assert!(regex.inner.regex.get().is_some());
+    }
+
+    #[test]
+    fn deserialized_regexes_of_one_string_are_compiled_once() {
+        let first: Regex = serde_json::from_str(r#""interned\\d+""#).unwrap();
+        let second: Regex = serde_json::from_str(r#""interned\\d+""#).unwrap();
+        let other: Regex = serde_json::from_str(r#""interned\\w+""#).unwrap();
+        assert!(Arc::ptr_eq(&first.inner, &second.inner));
+        assert!(!Arc::ptr_eq(&first.inner, &other.inner));
+
+        assert!(first.is_match("interned7"));
+        assert!(second.inner.regex.get().is_some());
+    }
+
+    #[test]
+    fn a_regex_whose_last_holder_is_gone_is_not_kept() {
+        let first: Regex = serde_json::from_str(r#""dropped\\d+""#).unwrap();
+        let weak = Arc::downgrade(&first.inner);
+        drop(first);
+        assert!(weak.upgrade().is_none());
+        let again: Regex = serde_json::from_str(r#""dropped\\d+""#).unwrap();
+        assert_eq!(again.regex_str(), "dropped\\d+");
     }
 
     #[test]
