@@ -107,9 +107,9 @@ impl FromStr for Color {
         }
         Ok(match d.len() {
             3 => Color {
-                r: d[0],
-                g: d[1],
-                b: d[2],
+                r: d[0] * 0x11,
+                g: d[1] * 0x11,
+                b: d[2] * 0x11,
                 a: 255,
             },
             6 => Color {
@@ -321,5 +321,43 @@ impl ParseSettings for Theme {
             settings,
             scopes,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use super::*;
+
+    #[test]
+    fn three_digit_hex_repeats_each_nibble() {
+        assert_eq!(
+            Color::from_str("#fff").unwrap(),
+            Color {
+                r: 0xff,
+                g: 0xff,
+                b: 0xff,
+                a: 0xff,
+            }
+        );
+        assert_eq!(
+            Color::from_str("#abc").unwrap(),
+            Color {
+                r: 0xaa,
+                g: 0xbb,
+                b: 0xcc,
+                a: 0xff,
+            }
+        );
+        assert_eq!(
+            Color::from_str("#ABC").unwrap(),
+            Color {
+                r: 0xaa,
+                g: 0xbb,
+                b: 0xcc,
+                a: 0xff,
+            }
+        );
     }
 }
