@@ -16,7 +16,6 @@ use super::syntax_definition::*;
 use crate::parsing::syntax_definition::ContextId;
 use crate::parsing::syntax_set::{SyntaxReference, SyntaxSet};
 use regex_syntax::escape;
-use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::num::NonZeroUsize;
@@ -248,6 +247,8 @@ pub struct ParseState {
     /// The line `parse_line_pausable` stopped part-way through,
     /// to go on with when it is handed the same line again.
     paused: Option<Box<LineWalk>>,
+    /// See [`Scratch`].
+    scratch: Scratch,
 }
 
 /// One line's parse between two tokens — everything the token
@@ -556,8 +557,75 @@ struct RegexMatch<'a> {
 /// re-searches that one pattern instead of clearing every entry. Clearing on
 /// every `fail` made each one re-scan to the end of the line, and a minified
 /// line with a branch on every `(` cost the square of its length.
-type SearchCache =
-    HashMap<*const MatchPattern, (usize, Option<Region>), BuildHasherDefault<PtrHasher>>;
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SearchCache {
+    entries: Filing,
+    /// The walk this cache serves. See [`Filed`].
+    walk: u64,
+}
+
+type Filing = HashMap<*const MatchPattern, Filed, BuildHasherDefault<PtrHasher>>;
+
+/// One pattern's answer in a [`SearchCache`]: searched from `origin`, and the
+/// match in `region` when `matched`. Filed by the walk numbered `walk`; under
+/// any other walk the entry is stale and only `region`'s storage is used, as
+/// the place the next search writes into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Filed {
+    walk: u64,
+    origin: usize,
+    matched: bool,
+    region: Region,
+}
+
+/// The search caches of lines already parsed, kept for the next ones so that
+/// their entries and the regions in them are reused rather than allocated and
+/// freed on every line. Not part of the state: a clone starts without any, and
+/// two states compare equal whatever they hold.
+#[derive(Default)]
+struct Scratch {
+    filings: Vec<Filing>,
+    walks: u64,
+}
+
+impl Scratch {
+    /// A cache for a new walk, numbered apart from every walk before it.
+    fn take(&mut self) -> SearchCache {
+        self.walks += 1;
+        let entries = self.filings.pop().unwrap_or_else(|| {
+            HashMap::with_capacity_and_hasher(128, BuildHasherDefault::default())
+        });
+        SearchCache {
+            entries,
+            walk: self.walks,
+        }
+    }
+
+    /// Kept for the next walk.
+    fn give_back(&mut self, cache: SearchCache) {
+        self.filings.push(cache.entries);
+    }
+}
+
+impl Clone for Scratch {
+    fn clone(&self) -> Self {
+        Scratch::default()
+    }
+}
+
+impl PartialEq for Scratch {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Scratch {}
+
+impl std::fmt::Debug for Scratch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Scratch")
+    }
+}
 
 /// The cache is keyed by a pointer, and one multiply spreads a
 /// pointer as well as FNV's eight dependent rounds do (#720).
@@ -887,6 +955,7 @@ impl ParseState {
             escape_stack: Vec::new(),
             call_depth: 0,
             paused: None,
+            scratch: Scratch::default(),
         }
     }
 
@@ -1108,6 +1177,8 @@ impl ParseState {
             line_number: _,
             // Reset at the start of every line.
             zero_width_escape_fires: _,
+            // Storage, not state. See `Scratch`.
+            scratch: _,
         } = self;
         !self.is_speculative()
             && !other.is_speculative()
@@ -1201,7 +1272,7 @@ impl ParseState {
 
         let walk = LineWalk {
             match_start: start_at,
-            search_cache: HashMap::with_capacity_and_hasher(128, BuildHasherDefault::default()),
+            search_cache: self.scratch.take(),
             regions: Region::new(),
             // Used for detecting loops with push/pop, see long comment above.
             non_consuming_push_at: (0, 0, 0),
@@ -1253,6 +1324,13 @@ impl ParseState {
         // were promised is taken now. See `Prefix`.
         self.take_prefixes(&walk.res, None);
         self.call_depth -= 1;
+        self.scratch.give_back(std::mem::replace(
+            &mut walk.search_cache,
+            SearchCache {
+                entries: HashMap::default(),
+                walk: 0,
+            },
+        ));
         parsed?;
 
         // See `outer_skipped` in `parse_line_inner_from`.
@@ -1813,30 +1891,39 @@ impl ParseState {
         // a cut search is about a shorter line, a backreference about one match.
         // Searched from at or before `start`, and not passed since: still the
         // first match from here.
-        let current = |(origin, found): &(usize, Option<Region>)| {
-            *origin <= start
-                && found
-                    .as_ref()
-                    .is_none_or(|region| region.pos(0).unwrap().0 >= start)
+        let walk = search_cache.walk;
+        let current = |filed: &Filed| {
+            filed.walk == walk
+                && filed.origin <= start
+                && (!filed.matched || filed.region.pos(0).unwrap().0 >= start)
         };
-        let found = match (can_cache && !cut).then(|| search_cache.entry(match_ptr)) {
-            Some(Entry::Occupied(entry)) if current(entry.get()) => entry.into_mut().1.as_ref(),
-            // Passed, or searched from past `start` before a rewind: searched
-            // again from here, and filed under here.
-            entry => {
-                let matched = regex.search(haystack, start, search_end, Some(regions), allow_empty);
-                let filed = (start, matched.then(|| regions.clone()));
-                match entry {
-                    Some(Entry::Occupied(mut entry)) => {
-                        entry.insert(filed);
-                    }
-                    Some(Entry::Vacant(entry)) => {
-                        entry.insert(filed);
-                    }
-                    None => {}
-                }
-                matched.then_some(&*regions)
+        let found = if can_cache && !cut {
+            // A stale entry, or one passed or searched from past `start` before
+            // a rewind: searched again from here, into its own region.
+            let filed = search_cache
+                .entries
+                .entry(match_ptr)
+                .or_insert_with(|| Filed {
+                    walk: 0,
+                    origin: 0,
+                    matched: false,
+                    region: Region::new(),
+                });
+            if !current(filed) {
+                filed.matched = regex.search(
+                    haystack,
+                    start,
+                    search_end,
+                    Some(&mut filed.region),
+                    allow_empty,
+                );
+                filed.walk = walk;
+                filed.origin = start;
             }
+            filed.matched.then_some(&filed.region)
+        } else {
+            let matched = regex.search(haystack, start, search_end, Some(regions), allow_empty);
+            matched.then_some(&*regions)
         };
         let region = found?;
         let (match_start, match_end) = region.pos(0).unwrap();
@@ -7487,6 +7574,68 @@ contexts:
             state3.is_speculative(),
             "should be speculative after branch_point creation"
         );
+    }
+
+    /// The search cache's storage is kept from one line to the next, and a
+    /// clone starts without it: parsing straight through and parsing from a
+    /// fresh clone before every line give the same ops, replays included.
+    #[test]
+    fn reused_search_cache_storage_changes_nothing() {
+        let syntax_str = r#"
+name: CacheReuse
+scope: source.cache
+contexts:
+  main:
+    - match: '/\*'
+      push: comment
+    - match: '"'
+      push: string
+    - match: 'TRY'
+      branch_point: bp
+      branch: [try-ctx, fallback-ctx]
+    - match: '\b\w+\b'
+      scope: word.cache
+  comment:
+    - meta_scope: comment.cache
+    - match: '\*/'
+      pop: true
+  string:
+    - meta_scope: string.cache
+    - match: '"'
+      pop: true
+  try-ctx:
+    - match: '\n'
+    - match: 'FAIL'
+      fail: bp
+    - match: '\w+'
+      pop: true
+  fallback-ctx:
+    - match: '.*'
+      pop: true
+"#;
+        let ss = link(SyntaxDefinition::load_from_str(syntax_str, true, None).unwrap());
+        let lines = [
+            "plain words\n",
+            "/* now a comment */ \"and a string\"\n",
+            "zero \"a\" /* b */\n",
+            "\"c\" /* d */ e\n",
+            "one \"two\" /* three\n",
+            "four */ five TRY\n",
+            "\n",
+            "FAIL six \"seven\n",
+            "eight\" nine TRY ten\n",
+            "eleven /* twelve */\n",
+        ];
+        let mut straight = ParseState::new(&ss.syntaxes()[0]);
+        let mut fresh = ParseState::new(&ss.syntaxes()[0]);
+        for line in lines {
+            let kept = straight.parse_line(line, &ss).unwrap();
+            let mut cloned = fresh.clone();
+            let anew = cloned.parse_line(line, &ss).unwrap();
+            fresh = cloned;
+            assert_eq!(format!("{kept:?}"), format!("{anew:?}"), "on {line:?}");
+        }
+        assert!(straight.is_equivalent_to(&fresh));
     }
 
     #[test]
