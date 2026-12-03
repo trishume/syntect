@@ -293,11 +293,38 @@ impl MetadataSet {
             .get("shellVariables")
             .and_then(|v| v.as_object())
             .and_then(MetadataSet::get_block_comment_markers);
+        // `shell_variables` is a string map. A number or bool is not a
+        // marker; drop it here so that one value does not reject the set.
+        if let Some(vars) = settings
+            .get_mut("shellVariables")
+            .and_then(|value| value.as_object_mut())
+        {
+            vars.retain(|_, value| value.as_str().is_some());
+        }
 
         let mut items: MetadataItems =
             serde_json::from_value(settings.into()).map_err(|e| format!("{}: {:?}", path, e))?;
         items.line_comment = line_comment;
         items.block_comment = block_comment;
+        for pattern in [
+            items.increase_indent_pattern.as_ref(),
+            items.decrease_indent_pattern.as_ref(),
+            items.bracket_indent_next_line_pattern.as_ref(),
+            items.disable_indent_next_line_pattern.as_ref(),
+            items.unindented_line_pattern.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some(err) = Regex::try_compile(pattern.regex_str()) {
+                return Err(format!(
+                    "{}: regex {:?} does not compile: {}",
+                    path,
+                    pattern.regex_str(),
+                    err
+                ));
+            }
+        }
 
         let selector =
             ScopeSelectors::from_str(&selector_string).map_err(|e| format!("{}, {:?}", path, e))?;
@@ -309,21 +336,22 @@ impl MetadataSet {
     }
 
     fn get_line_comment_marker(vars: &Dict) -> Option<String> {
-        MetadataSet::COMMENT_KEYS
-            .iter()
-            .find(|(b, e)| vars.contains_key(*b) && !vars.contains_key(*e))
-            .and_then(|(b, _e)| vars.get(*b).map(|v| v.as_str().unwrap().to_string()))
+        MetadataSet::COMMENT_KEYS.iter().find_map(|(begin, end)| {
+            if vars.contains_key(*end) {
+                return None;
+            }
+            vars.get(*begin)
+                .and_then(Settings::as_str)
+                .map(str::to_string)
+        })
     }
 
     fn get_block_comment_markers(vars: &Dict) -> Option<(String, String)> {
-        MetadataSet::COMMENT_KEYS
-            .iter()
-            .find(|(b, e)| vars.contains_key(*b) && vars.contains_key(*e))
-            .map(|(b, e)| {
-                let b_str = vars.get(*b).unwrap().as_str().unwrap().to_string();
-                let e_str = vars.get(*e).unwrap().as_str().unwrap().to_string();
-                (b_str, e_str)
-            })
+        MetadataSet::COMMENT_KEYS.iter().find_map(|(begin, end)| {
+            let begin = vars.get(*begin)?.as_str()?;
+            let end = vars.get(*end)?.as_str()?;
+            Some((begin.to_string(), end.to_string()))
+        })
     }
 }
 
@@ -706,5 +734,63 @@ mod tests {
         assert!(!indent_ctx.decrease_indent("struct This {"));
         assert!(!indent_ctx.decrease_indent("struct This {}"));
         assert!(!indent_ctx.increase_indent("struct This {}"));
+    }
+
+    /// Indent patterns are stored as text and compiled on first use.
+    /// A pattern the engine rejects has to fail this load. A bad set is
+    /// already dropped here, so `increase_indent` is never handed it.
+    #[test]
+    fn metadata_load_rejects_invalid_indent_pattern() {
+        let items = serde_json::json!({
+            "increaseIndentPattern": "(",
+        });
+        let items = items.as_object().cloned().unwrap();
+        let err = MetadataSet::from_raw(("source.example".into(), items))
+            .expect_err("an unclosed group is not a pattern");
+        assert!(err.contains('('), "error should name the pattern: {}", err);
+    }
+
+    /// Comment markers are strings. A number is not one, and it must not
+    /// stop a later string marker from loading.
+    #[test]
+    fn metadata_load_skips_non_string_comment_marker() {
+        let items = serde_json::json!({
+            "shellVariables": {
+                "TM_COMMENT_START": 1,
+                "TM_COMMENT_START_2": "#",
+            },
+        });
+        let items = items.as_object().cloned().unwrap();
+        let set = MetadataSet::from_raw(("source.example".into(), items))
+            .expect("a non-string marker is skipped");
+        assert_eq!(set.items.line_comment.as_deref(), Some("#"));
+        assert!(!set.items.shell_variables.contains_key("TM_COMMENT_START"));
+    }
+
+    /// A block pair is both ends. One non-string end is not a pair, and
+    /// it is not a line marker either, because the end key is present.
+    #[test]
+    fn metadata_load_skips_non_string_block_comment_marker() {
+        let items = serde_json::json!({
+            "shellVariables": {
+                "TM_COMMENT_START": "/*",
+                "TM_COMMENT_END": true,
+            },
+        });
+        let items = items.as_object().cloned().unwrap();
+        let set = MetadataSet::from_raw(("source.example".into(), items))
+            .expect("a non-string block marker is skipped");
+        assert!(set.items.block_comment.is_none());
+        assert!(set.items.line_comment.is_none());
+    }
+
+    #[test]
+    fn metadata_load_keeps_a_string_comment_marker() {
+        let items = serde_json::json!({
+            "shellVariables": { "TM_COMMENT_START": "//" },
+        });
+        let items = items.as_object().cloned().unwrap();
+        let set = MetadataSet::from_raw(("source.example".into(), items)).unwrap();
+        assert_eq!(set.items.line_comment.as_deref(), Some("//"));
     }
 }
