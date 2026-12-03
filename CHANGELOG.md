@@ -12,6 +12,11 @@
 - `SCOPE_REPO` type changed from `once_cell::sync::Lazy<...>` to `std::sync::LazyLock<...>` [#576]
 - Remove external dependency types from the public API ([#512])
 - Drop `once_cell` dependency, replaced by `std::sync::{LazyLock, OnceLock}` ([#576])
+- `ParseLineOutput::replayed` is now `Vec<(usize, Vec<(usize, ScopeStackOp)>)>`: each correction carries the line it is for [#705]
+- `MatchOperation::Push` is now `Push { ctx_refs, pop_count }`, so `pop: N` with `push:` keeps the push, as [#687] proposed [#705]
+- `ScopeSelector` gains `conjuncts`, the stacks a `&` requires [#705]
+- The non-consuming loop guard from [#706] is replaced by Sublime Text's own limit: 33 zero-width `push`, `set`, `branch` or `embed` actions at one position, then the rest of the line is left unread [#705]
+- A rule naming `main` no longer repeats the file scope, and the file level holds `main`'s `meta_content_scope` [#705]
 
 ### Improvements
 
@@ -21,10 +26,35 @@
 - Gracefully skip syntax files that fail to load and hide syntaxes with unresolved `extends` parents [#610]
 - Add `warnings()` API on `SyntaxSetBuilder` and `SyntaxSet` to replace `eprintln!` warnings with programmatic access [#619]
 - Add `ParseState::parse_line_with_limit` and `ParseState::parse_line_with_timeout`, which return an error instead of continuing once a line has taken more than the given number of tokens or time [#202]
+- Pass every syntax test in `testdata/Packages`, bumped to v4206-2, on both regex engines: 414 failing columns and eight panics before. Fixes [#59] and [#631] [#705]
+- Fix the parser's `branch`/`fail` and cross-line replay, `extends` and prototypes, `pop: N` combined with `set`, `push`, `branch` or `embed`, the order of `clear_scopes`, `embed`/`escape`, and the `version: 1` behaviours [#705]
+- Fix hangs on Perl POD sections ([#650]), non-consuming multi-context `push` and `set` ([#656], [#712]) and include cycles ([#709]) [#705]
+- Fix panics in cross-line branch replay ([#721]) [#705]
+- Scope selectors support `&` and parentheses ([#36]) [#705]
+- Read `unIndentedLinePattern`, `indentSquareBrackets`, `preserveIndent` and `indentOnPaste` from `.tmPreferences` [#705]
+- Refuse at load what used to panic later: a `first_line_match` that does not compile, an `extends` child whose regexes do not compile, and a refused `extends` (as [#564] asked) [#705]
+- Skip a regex search when the literals every match must begin with are not on the line [#705]
+- Parse long lines in linear time, and add `ParseState::parse_line_pausable` to parse a line a slice at a time [#705]
+- Add `dumps::dump_uncompressed_to_writer` [#705]
+- Load the syntax set faster: lazy contexts are read as bytes ([#719]) and the search cache hashes a pointer with one multiply ([#720]) [#705]
+- `syntest`: an assertion past the end of a line applies to the next line ([#175], [#654]), only a line that is nothing but an assertion is one ([#674]), and the tail of a shebang header is the closing testtoken ([#678]) [#705]
+- Pops that cannot move the parser stop instead of looping; an empty `branch` list and a negative `pop` are load errors [#725]
+- Reject metadata whose indent pattern does not compile, and skip a comment marker that is not a string instead of panicking [#726]
+- `dump_to_file` returns the error from flushing a compressed dump [#727]
+- `ScopeStack::does_match` on an empty stack returns a score instead of panicking [#729]
+- Expand three-digit theme colours (`#abc` is `#aabbcc`) [#723]
+- `fancy-regex` searches in seek mode [#714]
 
 ### Dependencies
 
 - Update `fancy-regex` to `0.20.0`, which compiles regexes faster
+- Replace `bincode` with `serde-wincode`; dumps already on disk still load. Fixes [#606] and [#623] ([#694], [#705])
+- Require `plist` 1.10 ([#703], [#705])
+- Drop `fnv` [#705]
+
+### Docs
+
+- Document the regex feature a parser documentation build needs [#730]
 
 ## [Version 5.3.0](https://github.com/trishume/syntect/compare/v5.2.0...v5.3.0)
 
@@ -71,6 +101,11 @@
 - Fix new clippy lints [#585]
 - Use `cargo-hack` to check many different features in CI [#593]
 
+[#36]: https://github.com/trishume/syntect/issues/36
+[#59]: https://github.com/trishume/syntect/issues/59
+[#175]: https://github.com/trishume/syntect/issues/175
+[#202]: https://github.com/trishume/syntect/issues/202
+[#512]: https://github.com/trishume/syntect/issues/512
 [#528]: https://github.com/trishume/syntect/pull/528
 [#530]: https://github.com/trishume/syntect/pull/530
 [#531]: https://github.com/trishume/syntect/pull/531
@@ -82,10 +117,12 @@
 [#548]: https://github.com/trishume/syntect/pull/548
 [#553]: https://github.com/trishume/syntect/pull/553
 [#554]: https://github.com/trishume/syntect/pull/554
+[#564]: https://github.com/trishume/syntect/pull/564
 [#567]: https://github.com/trishume/syntect/pull/567
 [#568]: https://github.com/trishume/syntect/pull/568
 [#569]: https://github.com/trishume/syntect/pull/569
 [#571]: https://github.com/trishume/syntect/pull/571
+[#576]: https://github.com/trishume/syntect/pull/576
 [#577]: https://github.com/trishume/syntect/pull/577
 [#579]: https://github.com/trishume/syntect/pull/579
 [#580]: https://github.com/trishume/syntect/pull/580
@@ -100,6 +137,36 @@
 [#596]: https://github.com/trishume/syntect/pull/596
 [#597]: https://github.com/trishume/syntect/pull/597
 [#598]: https://github.com/trishume/syntect/pull/598
+[#606]: https://github.com/trishume/syntect/issues/606
+[#610]: https://github.com/trishume/syntect/pull/610
+[#612]: https://github.com/trishume/syntect/pull/612
+[#614]: https://github.com/trishume/syntect/pull/614
+[#615]: https://github.com/trishume/syntect/pull/615
+[#619]: https://github.com/trishume/syntect/issues/619
+[#623]: https://github.com/trishume/syntect/issues/623
+[#631]: https://github.com/trishume/syntect/issues/631
+[#650]: https://github.com/trishume/syntect/issues/650
+[#654]: https://github.com/trishume/syntect/pull/654
+[#656]: https://github.com/trishume/syntect/issues/656
+[#674]: https://github.com/trishume/syntect/pull/674
+[#678]: https://github.com/trishume/syntect/pull/678
+[#687]: https://github.com/trishume/syntect/pull/687
+[#694]: https://github.com/trishume/syntect/pull/694
+[#703]: https://github.com/trishume/syntect/pull/703
+[#705]: https://github.com/trishume/syntect/pull/705
+[#706]: https://github.com/trishume/syntect/pull/706
+[#709]: https://github.com/trishume/syntect/pull/709
+[#712]: https://github.com/trishume/syntect/issues/712
+[#714]: https://github.com/trishume/syntect/pull/714
+[#719]: https://github.com/trishume/syntect/pull/719
+[#720]: https://github.com/trishume/syntect/pull/720
+[#721]: https://github.com/trishume/syntect/issues/721
+[#723]: https://github.com/trishume/syntect/pull/723
+[#725]: https://github.com/trishume/syntect/pull/725
+[#726]: https://github.com/trishume/syntect/pull/726
+[#727]: https://github.com/trishume/syntect/pull/727
+[#729]: https://github.com/trishume/syntect/pull/729
+[#730]: https://github.com/trishume/syntect/pull/730
 
 ## [Version 5.2.0](https://github.com/trishume/syntect/compare/v5.1.0...v5.2.0) (2024-02-07)
 
