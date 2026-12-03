@@ -164,7 +164,10 @@ fn serialize_to_writer_impl<T: Serialize, W: Write>(
     if use_compression {
         let mut encoder = ZlibEncoder::new(output, Compression::best());
         write(to_dump, &mut encoder)?;
-        encoder.finish()?;
+        // `finish` writes the trailer with `write`, not `flush`. A
+        // `BufWriter` would otherwise drop that buffer and ignore an error.
+        let mut output = encoder.finish()?;
+        output.flush()?;
         Ok(())
     } else {
         write(to_dump, output)
@@ -309,5 +312,56 @@ mod tests {
         use crate::highlighting::ThemeSet;
         let themes = ThemeSet::load_defaults();
         assert!(themes.themes.len() > 4);
+    }
+
+    /// `dump_to_file` hands a `BufWriter` to the compressed writer. The
+    /// zlib trailer is written into that buffer after the encoder has
+    /// already flushed, and dropping the buffer must not hide a flush
+    /// error from the file.
+    #[cfg(feature = "dump-create")]
+    #[test]
+    fn buffered_dump_flush_error_is_returned() {
+        use super::*;
+        use std::io::{self, BufWriter, Write};
+
+        /// `write` accepts bytes. The second `flush` fails, which is the
+        /// one after the compressed trailer.
+        struct FailAfterFirstFlush {
+            flushes: u8,
+        }
+
+        impl Write for FailAfterFirstFlush {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                self.flushes = self.flushes.saturating_add(1);
+                if self.flushes > 1 {
+                    Err(io::Error::new(io::ErrorKind::Other, "flush failed"))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+
+        let err = dump_to_writer(
+            &String::from("hello"),
+            BufWriter::new(FailAfterFirstFlush { flushes: 0 }),
+        )
+        .expect_err("a flush after the compressed trailer is an error");
+        assert!(matches!(err, DumpError::Io(_)), "{}", err);
+    }
+
+    #[cfg(all(feature = "dump-create", feature = "dump-load"))]
+    #[test]
+    fn buffered_dump_flush_round_trip() {
+        use super::*;
+        let path =
+            std::env::temp_dir().join(format!("syntect-dump-flush-{}.dump", std::process::id()));
+        dump_to_file(&String::from("hello"), &path).unwrap();
+        let loaded: String = from_dump_file(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(loaded, "hello");
     }
 }
