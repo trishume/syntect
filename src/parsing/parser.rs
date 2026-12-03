@@ -250,6 +250,7 @@ pub struct ParseState {
 struct LineWalk {
     match_start: usize,
     search_cache: SearchCache,
+    escape_cache: EscapeCache,
     regions: Region,
     non_consuming_push_at: (usize, usize, usize),
     non_consuming_actions: (usize, usize),
@@ -552,6 +553,33 @@ struct RegexMatch<'a> {
 /// line with a branch on every `(` cost the square of its length.
 type SearchCache =
     HashMap<*const MatchPattern, (usize, Option<Region>), BuildHasherDefault<PtrHasher>>;
+
+/// The search cache for `escape_stack`, by index into it. An escape is looked
+/// for before every token, and until the parser passes its match the answer
+/// is the same one.
+type EscapeCache = Vec<Option<EscapeSearch>>;
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+struct EscapeSearch {
+    /// The regex the answer is for: the stack changes mid-line, and an index
+    /// does not say which escape sits at it.
+    regex_str: String,
+    origin: usize,
+    found: Option<Region>,
+}
+
+impl EscapeSearch {
+    /// Same condition as `SearchCache`'s: searched from at or before `start`,
+    /// and not passed since.
+    fn answers(&self, regex: &Regex, start: usize) -> bool {
+        self.origin <= start
+            && self
+                .found
+                .as_ref()
+                .is_none_or(|region| region.pos(0).unwrap().0 >= start)
+            && self.regex_str == regex.regex_str()
+    }
+}
 
 /// The cache is keyed by a pointer, and one multiply spreads a
 /// pointer as well as FNV's eight dependent rounds do (#720).
@@ -1182,6 +1210,7 @@ impl ParseState {
         let walk = LineWalk {
             match_start: start_at,
             search_cache: HashMap::with_capacity_and_hasher(128, BuildHasherDefault::default()),
+            escape_cache: Vec::new(),
             regions: Region::new(),
             // Used for detecting loops with push/pop, see long comment above.
             non_consuming_push_at: (0, 0, 0),
@@ -1210,6 +1239,7 @@ impl ParseState {
                 syntax_set,
                 &mut walk.match_start,
                 &mut walk.search_cache,
+                &mut walk.escape_cache,
                 &mut walk.regions,
                 &mut walk.non_consuming_push_at,
                 &mut walk.non_consuming_actions,
@@ -1248,6 +1278,7 @@ impl ParseState {
         syntax_set: &SyntaxSet,
         start: &mut usize,
         search_cache: &mut SearchCache,
+        escape_cache: &mut EscapeCache,
         regions: &mut Region,
         non_consuming_push_at: &mut (usize, usize, usize),
         non_consuming_actions: &mut (usize, usize),
@@ -1292,8 +1323,15 @@ impl ParseState {
             self.proto_starts.pop();
         }
 
-        let best_match =
-            self.find_best_match(line, *start, syntax_set, search_cache, regions, armed_pre)?;
+        let best_match = self.find_best_match(
+            line,
+            *start,
+            syntax_set,
+            search_cache,
+            escape_cache,
+            regions,
+            armed_pre,
+        )?;
 
         if let Some(reg_match) = best_match {
             // Check if this is an escape match (sentinel pat_index)
@@ -1543,12 +1581,14 @@ impl ParseState {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn find_best_match<'a>(
         &self,
         line: &str,
         start: usize,
         syntax_set: &'a SyntaxSet,
         search_cache: &mut SearchCache,
+        escape_cache: &mut EscapeCache,
         regions: &mut Region,
         armed_pre: Option<usize>,
     ) -> Result<Option<RegexMatch<'a>>, ParsingError> {
@@ -1582,14 +1622,28 @@ impl ParseState {
         // If an escape matches at `start`, return it immediately as a synthetic match.
         // If it matches later, truncate the search region for normal patterns.
         let mut search_end = line.len();
-        let mut escape_match: Option<(usize, Region)> = None; // (escape_stack_index, region)
+        let mut escape_match: Option<(usize, &Region)> = None; // (escape_stack_index, region)
 
-        for (ei, entry) in self.escape_stack.iter().enumerate() {
-            let mut esc_regions = Region::new();
-            if entry
-                .regex
-                .search(line, start, line.len(), Some(&mut esc_regions), true)
+        if escape_cache.len() < self.escape_stack.len() {
+            escape_cache.resize(self.escape_stack.len(), None);
+        }
+        for (ei, (entry, slot)) in self.escape_stack.iter().zip(escape_cache).enumerate() {
+            if !slot
+                .as_ref()
+                .is_some_and(|cached| cached.answers(&entry.regex, start))
             {
+                let mut esc_regions = Region::new();
+                let matched =
+                    entry
+                        .regex
+                        .search(line, start, line.len(), Some(&mut esc_regions), true);
+                *slot = Some(EscapeSearch {
+                    regex_str: entry.regex.regex_str().to_owned(),
+                    origin: start,
+                    found: matched.then_some(esc_regions),
+                });
+            }
+            if let Some(esc_regions) = slot.as_ref().and_then(|cached| cached.found.as_ref()) {
                 let (esc_start, _esc_end) = esc_regions.pos(0).unwrap();
                 if esc_start < search_end {
                     search_end = esc_start;
@@ -1600,7 +1654,7 @@ impl ParseState {
 
         // If escape matches right at `start`, it wins immediately — no need to
         // search normal patterns.
-        if let Some((ei, ref esc_region)) = escape_match {
+        if let Some((ei, esc_region)) = escape_match {
             let esc_start = esc_region.pos(0).unwrap().0;
             if esc_start == start {
                 return Ok(Some(RegexMatch {
@@ -1715,7 +1769,7 @@ impl ParseState {
             let esc_start = esc_region.pos(0).unwrap().0;
             if esc_start < min_start || (esc_start == min_start && pop_would_loop) {
                 return Ok(Some(RegexMatch {
-                    regions: esc_region,
+                    regions: esc_region.clone(),
                     context: syntax_set.get_context(&cur_level.context)?,
                     pat_index: usize::MAX, // sentinel for escape match
                     from_with_prototype: false,
@@ -8232,6 +8286,43 @@ contexts:
         assert!(
             states.iter().any(|s| s.contains("main.char")),
             "after escape we should be in main, got: {:?}",
+            states
+        );
+    }
+
+    #[test]
+    fn escape_search_is_not_reused_for_another_escape() {
+        // `<b>`'s escape is found ahead and never fires: `</a>` takes it off
+        // the stack. `<c>` then sits at the same escape_stack index.
+        let syntax = r#"
+name: EscapeReuse
+scope: source.escape-reuse
+contexts:
+  main:
+    - match: '<a>'
+      embed: inner
+      escape: '</a>'
+    - match: '\S'
+      scope: main.char
+  inner:
+    - match: '<b>'
+      embed: body
+      escape: '</b>'
+    - match: '<c>'
+      embed: body
+      escape: '</c>'
+      escape_captures:
+        0: keyword.stop-c
+    - match: '\S'
+      scope: inner.char
+  body:
+    - match: '\S'
+      scope: body.char
+"#;
+        let states = stack_states(parse("<a> <b> </a> <a> <c> x </c> </b>", syntax));
+        assert!(
+            states.iter().any(|s| s.contains("inner.char")),
+            "</c> should end <c> and leave </b> to `inner`, got: {:?}",
             states
         );
     }
