@@ -571,6 +571,11 @@ impl ScopeStack {
     ///     None);
     /// ```
     pub fn does_match(&self, stack: &[Scope]) -> Option<MatchPower> {
+        // An empty path is a match of score 1. `ScopeSelector` already
+        // returns that and does not call through. This method is public.
+        if self.scopes.is_empty() {
+            return Some(MatchPower(0o1u64 as f64));
+        }
         let mut sel_index: usize = 0;
         let mut score: f64 = 0.0;
         for (i, scope) in stack.iter().enumerate() {
@@ -622,6 +627,21 @@ mod tests {
         // use scope::*;
         // assert_eq!(8, mem::size_of::<Rc<Scope>>());
         // assert_eq!(Scope::new("source.php"), Scope::new("source.php"));
+    }
+
+    /// An empty selector is a real stack (`from_str("")`). `ScopeSelector`
+    /// scores that as 1 and never calls this method. The method is public,
+    /// so the same stack must not panic when asked directly.
+    #[test]
+    fn empty_scope_stack_does_match_does_not_panic() {
+        let empty = ScopeStack::from_str("").unwrap();
+        assert!(empty.is_empty());
+        let target = ScopeStack::from_str("source.rust").unwrap();
+        assert_eq!(
+            empty.does_match(target.as_slice()),
+            Some(MatchPower(0o1u64 as f64))
+        );
+        assert_eq!(empty.does_match(&[]), Some(MatchPower(0o1u64 as f64)));
     }
 
     /// An empty component of a scope name is not an atom, wherever it sits.
