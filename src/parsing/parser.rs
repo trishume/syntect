@@ -44,6 +44,9 @@ pub enum ParsingError {
     /// [`ParseState::parse_line_with_timeout`].
     #[error("Line exceeded its time limit of {timeout:?}")]
     TimeLimitExceeded { timeout: Duration },
+    /// The syntax's lazy context bytes did not deserialize.
+    #[error("syntax context data is corrupt: {0}")]
+    CorruptLazyContexts(String),
 }
 
 /// Keeps the current parser state (the internal syntax interpreter stack) between lines of parsing.
@@ -103,6 +106,9 @@ const ZERO_WIDTH_ESCAPE_FIRE_LIMIT: u32 = 100;
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct ParseState {
     stack: Vec<StateLevel>,
+    /// Set when the syntax's lazy context bytes did not deserialize.
+    /// `parse_line` returns that error instead of panicking on first use.
+    lazy_contexts_error: Option<String>,
     first_line: bool,
     // See issue #101. Contains indices of frames pushed by `with_prototype`s.
     // Doesn't look at `with_prototype`s below top of stack.
@@ -850,14 +856,23 @@ impl ParseState {
     /// Creates a state from a syntax definition, keeping its own reference-counted point to the
     /// main context of the syntax
     pub fn new(syntax: &SyntaxReference) -> ParseState {
-        let start_state = StateLevel {
-            mcs_skipped: 0,
-            context: syntax.context_ids()["__start"],
-            prototypes: Vec::new(),
-            captures: None,
+        let (stack, lazy_contexts_error) = match syntax.context_ids() {
+            Ok(ids) => {
+                let start_state = StateLevel {
+                    mcs_skipped: 0,
+                    context: ids["__start"],
+                    prototypes: Vec::new(),
+                    captures: None,
+                };
+                (vec![start_state], None)
+            }
+            // Deserialization failed. `parse_line` returns that error.
+            // Indexing `__start` here is the panic this avoids.
+            Err(err) => (Vec::new(), Some(err.to_string())),
         };
         ParseState {
-            stack: vec![start_state],
+            stack,
+            lazy_contexts_error,
             first_line: true,
             proto_starts: Vec::new(),
             branch_points: Vec::new(),
@@ -1001,6 +1016,9 @@ impl ParseState {
         syntax_set: &SyntaxSet,
         budget: &mut TokenBudget<'_>,
     ) -> Result<Option<ParseLineOutput>, ParsingError> {
+        if let Some(message) = &self.lazy_contexts_error {
+            return Err(ParsingError::CorruptLazyContexts(message.clone()));
+        }
         if let Some(walk) = self.paused.take() {
             let ops = self.finish_line(line, syntax_set, *walk, budget)?;
             return Ok(self.end_line(line, ops));
@@ -2619,7 +2637,7 @@ impl ParseState {
             return Ok(&[]);
         };
         let syntax = &syntax_set.syntaxes()[file_level.context.syntax_index];
-        if syntax.context_ids().get("__main") != Some(&first_main.context) {
+        if syntax.context_ids()?.get("__main") != Some(&first_main.context) {
             return Ok(&[]);
         }
         let scopes = &syntax_set
