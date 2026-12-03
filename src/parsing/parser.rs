@@ -1100,6 +1100,7 @@ impl ParseState {
             call_depth,
             flushed_ops,
             warnings,
+            lazy_contexts_error,
             // Checked to be empty below.
             branch_points: _,
             paused: _,
@@ -1123,6 +1124,7 @@ impl ParseState {
             && *call_depth == other.call_depth
             && *flushed_ops == other.flushed_ops
             && *warnings == other.warnings
+            && *lazy_contexts_error == other.lazy_contexts_error
     }
 
     /// Copy out the prefix of every branch point this call

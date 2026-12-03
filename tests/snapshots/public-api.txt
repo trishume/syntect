@@ -953,6 +953,7 @@ pub syntect::parsing::ParseSyntaxError::MainMissing
 pub syntect::parsing::ParseSyntaxError::MissingMandatoryKey(&'static str)
 pub syntect::parsing::ParseSyntaxError::RegexCompileError(alloc::string::String, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)>)
 pub syntect::parsing::ParseSyntaxError::TypeMismatch
+pub syntect::parsing::ParseSyntaxError::VariableCycle(alloc::string::String)
 impl core::error::Error for syntect::parsing::ParseSyntaxError
 pub fn syntect::parsing::ParseSyntaxError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for syntect::parsing::ParseSyntaxError
@@ -967,6 +968,7 @@ impl !core::panic::unwind_safe::RefUnwindSafe for syntect::parsing::ParseSyntaxE
 impl !core::panic::unwind_safe::UnwindSafe for syntect::parsing::ParseSyntaxError
 #[non_exhaustive] pub enum syntect::parsing::ParsingError
 pub syntect::parsing::ParsingError::BadMatchIndex(usize)
+pub syntect::parsing::ParsingError::CorruptLazyContexts(alloc::string::String)
 pub syntect::parsing::ParsingError::MissingContext(syntect::parsing::syntax_definition::ContextId)
 pub syntect::parsing::ParsingError::MissingMainContext
 pub syntect::parsing::ParsingError::TimeLimitExceeded
@@ -1060,6 +1062,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for syntect::parsing::ParseLineOutp
 impl core::panic::unwind_safe::UnwindSafe for syntect::parsing::ParseLineOutput
 pub struct syntect::parsing::ParseState
 impl syntect::parsing::ParseState
+pub fn syntect::parsing::ParseState::is_equivalent_to(&self, other: &syntect::parsing::ParseState) -> bool
 pub fn syntect::parsing::ParseState::is_speculative(&self) -> bool
 pub fn syntect::parsing::ParseState::new(syntax: &syntect::parsing::SyntaxReference) -> syntect::parsing::ParseState
 pub fn syntect::parsing::ParseState::parse_line(&mut self, line: &str, syntax_set: &syntect::parsing::SyntaxSet) -> core::result::Result<syntect::parsing::ParseLineOutput, syntect::parsing::ParsingError>
