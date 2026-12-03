@@ -469,6 +469,50 @@ impl SyntaxSet {
             .ok_or(ParsingError::MissingContext(*context_id))
     }
 
+    /// Whether the syntax at `index` in [`syntaxes`](Self::syntaxes) holds its
+    /// unpacked contexts: linked contexts and the regexes compiled from them.
+    ///
+    /// A syntax holds only its serialized contexts until the first parse
+    /// with it, and keeps the unpacked ones from then on.
+    /// Returns `false` for an index past the end.
+    pub fn is_materialized(&self, index: usize) -> bool {
+        self.syntaxes
+            .get(index)
+            .is_some_and(|syntax| syntax.lazy_contexts.get().is_some())
+    }
+
+    /// Drops the unpacked contexts of the syntax at `index`, keeping the
+    /// serialized ones. The next parse with it unpacks them again, the same
+    /// way the first parse did.
+    ///
+    /// Unpacked contexts are a cache with no eviction. In a long-running
+    /// process that sees many languages, they grow to every language it has
+    /// parsed, and most of the size is compiled regexes. Call this when a
+    /// language is no longer in use.
+    ///
+    /// [`ContextId`]s and [`ParseState`](crate::parsing::ParseState)s stay
+    /// valid: unpacking gives the same contexts at the same ids.
+    /// `&mut self` is what makes this safe, because parsing borrows contexts
+    /// out of the set.
+    ///
+    /// Returns whether anything was dropped.
+    pub fn forget_contexts(&mut self, index: usize) -> bool {
+        self.syntaxes
+            .get_mut(index)
+            .is_some_and(|syntax| syntax.lazy_contexts.take().is_some())
+    }
+
+    /// Drops the unpacked contexts of every syntax, as
+    /// [`forget_contexts`](Self::forget_contexts) does for one, and returns
+    /// how many were dropped. For a process that wants to bound its memory
+    /// without tracking which languages it still uses.
+    pub fn forget_all_contexts(&mut self) -> usize {
+        self.syntaxes
+            .iter_mut()
+            .filter_map(|syntax| syntax.lazy_contexts.take())
+            .count()
+    }
+
     fn first_line_cache(&self) -> &FirstLineCache {
         self.first_line_cache
             .get_or_init(|| FirstLineCache::new(self.syntaxes()))
@@ -3989,5 +4033,59 @@ mod tests {
             &name_to_index,
         );
         assert_eq!(result, None, "non-matching path should return None");
+    }
+
+    fn two_syntax_set() -> SyntaxSet {
+        let mut builder = SyntaxSetBuilder::new();
+        for (name, word) in [("One", "one"), ("Two", "two")] {
+            let yaml = format!(
+                "name: {name}\nscope: source.{word}\ncontexts:\n  main:\n    - match: '{word}'\n      scope: keyword.{word}\n"
+            );
+            builder.add(SyntaxDefinition::load_from_str(&yaml, true, None).unwrap());
+        }
+        builder.build()
+    }
+
+    fn parse(
+        set: &SyntaxSet,
+        index: usize,
+        line: &str,
+    ) -> Vec<(usize, crate::parsing::ScopeStackOp)> {
+        ParseState::new(&set.syntaxes()[index])
+            .parse_line(line, set)
+            .unwrap()
+            .ops
+    }
+
+    #[test]
+    fn forgotten_contexts_unpack_again_to_the_same_ops() {
+        let mut set = two_syntax_set();
+        assert!(!set.is_materialized(0));
+        let before = parse(&set, 0, "one one\n");
+        assert!(set.is_materialized(0));
+        assert!(
+            !set.is_materialized(1),
+            "only the syntax parsed is unpacked"
+        );
+
+        assert!(set.forget_contexts(0));
+        assert!(!set.is_materialized(0));
+        assert!(!set.forget_contexts(0), "nothing left to drop");
+        assert!(!set.forget_contexts(99), "an index past the end");
+        assert!(!set.is_materialized(99));
+
+        assert_eq!(parse(&set, 0, "one one\n"), before);
+        assert!(set.is_materialized(0));
+    }
+
+    #[test]
+    fn forget_all_contexts_counts_what_it_dropped() {
+        let mut set = two_syntax_set();
+        assert_eq!(set.forget_all_contexts(), 0);
+        parse(&set, 0, "one\n");
+        parse(&set, 1, "two\n");
+        assert_eq!(set.forget_all_contexts(), 2);
+        assert!(!set.is_materialized(0) && !set.is_materialized(1));
+        assert_eq!(set.forget_all_contexts(), 0);
     }
 }
