@@ -1063,6 +1063,50 @@ impl ParseState {
         !self.branch_points.is_empty()
     }
 
+    /// Returns `true` when `self` and `other` will parse any further input into
+    /// the same `ops`, however many lines each has consumed, unlike `==`.
+    /// `replayed` corrections still name lines by each state's own count. Always
+    /// `false` while either side is [`is_speculative`](Self::is_speculative) or
+    /// paused mid-line.
+    pub fn is_equivalent_to(&self, other: &ParseState) -> bool {
+        // Exhaustive, so a new field has to be classified here.
+        let ParseState {
+            stack,
+            first_line,
+            proto_starts,
+            pending_lines,
+            skipped_branches,
+            replay_line,
+            replay_pending,
+            escape_stack,
+            call_depth,
+            flushed_ops,
+            warnings,
+            // Checked to be empty below.
+            branch_points: _,
+            paused: _,
+            // Relative to a branch point, except as the `replayed` line tag.
+            line_number: _,
+            // Reset at the start of every line.
+            zero_width_escape_fires: _,
+        } = self;
+        !self.is_speculative()
+            && !other.is_speculative()
+            && self.paused.is_none()
+            && other.paused.is_none()
+            && *stack == other.stack
+            && *first_line == other.first_line
+            && *proto_starts == other.proto_starts
+            && *pending_lines == other.pending_lines
+            && *skipped_branches == other.skipped_branches
+            && *replay_line == other.replay_line
+            && *replay_pending == other.replay_pending
+            && *escape_stack == other.escape_stack
+            && *call_depth == other.call_depth
+            && *flushed_ops == other.flushed_ops
+            && *warnings == other.warnings
+    }
+
     /// Copy out the prefix of every branch point this call
     /// promised one to that `ops` is about to lose: one reaching past `keep`,
     /// or every one when `keep` is `None` and the call is done. See `Prefix`.
@@ -7423,6 +7467,84 @@ contexts:
             state3.is_speculative(),
             "should be speculative after branch_point creation"
         );
+    }
+
+    #[test]
+    fn is_equivalent_to_ignores_lines_consumed() {
+        let syntax_str = r#"
+name: EquivalenceTest
+scope: source.equiv
+contexts:
+  main:
+    - match: '/\*'
+      push: comment
+    - match: 'TRY'
+      branch_point: bp
+      branch: [try-ctx, fallback-ctx]
+  comment:
+    - meta_scope: comment.equiv
+    - match: '\*/'
+      pop: true
+  try-ctx:
+    - match: '\n'
+    - match: 'FAIL'
+      fail: bp
+    - match: '\w+'
+      pop: true
+  fallback-ctx:
+    - match: '.*'
+      pop: true
+"#;
+        let ss = link(SyntaxDefinition::load_from_str(syntax_str, true, None).unwrap());
+        let parse = |lines: &[&str]| {
+            let mut state = ParseState::new(&ss.syntaxes()[0]);
+            for line in lines {
+                state.parse_line(line, &ss).unwrap();
+            }
+            state
+        };
+
+        let short = parse(&["a\n", "b\n"]);
+        let long = parse(&["a\n", "x\n", "y\n", "b\n"]);
+        assert_ne!(short, long, "`==` compares the line count");
+        assert!(short.is_equivalent_to(&long));
+        assert!(long.is_equivalent_to(&short));
+
+        assert!(!short.is_equivalent_to(&parse(&["a\n", "/* b\n"])));
+        assert!(!short.is_equivalent_to(&ParseState::new(&ss.syntaxes()[0])));
+
+        let speculative = parse(&["TRY\n"]);
+        assert!(speculative.is_speculative());
+        assert!(!speculative.is_equivalent_to(&speculative.clone()));
+        assert!(!short.is_equivalent_to(&speculative));
+        assert!(!speculative.is_equivalent_to(&short));
+        let resolved = parse(&["TRY\n", "word b\n"]);
+        assert!(!resolved.is_speculative());
+        assert!(resolved.is_equivalent_to(&short));
+
+        // The contract itself: the same next line, the same ops.
+        let (mut short, mut long) = (short, long);
+        let next = "c /* d */ e\n";
+        let short_ops = short.parse_line(next, &ss).unwrap().ops;
+        let long_ops = long.parse_line(next, &ss).unwrap().ops;
+        assert_eq!(short_ops, long_ops);
+        assert!(short.is_equivalent_to(&long));
+
+        // A later cross-line `fail` corrects the `TRY` line the same way on both,
+        // tagged with each state's own line count.
+        let fail = [short, long].map(|mut state| {
+            state.parse_line("TRY\n", &ss).unwrap();
+            state.parse_line("FAIL\n", &ss).unwrap()
+        });
+        let [(short_line, short_fix)] = &fail[0].replayed[..] else {
+            panic!("one correction expected: {:?}", fail[0].replayed)
+        };
+        let [(long_line, long_fix)] = &fail[1].replayed[..] else {
+            panic!("one correction expected: {:?}", fail[1].replayed)
+        };
+        assert_eq!((*short_line, *long_line), (4, 6));
+        assert_eq!(short_fix, long_fix);
+        assert_eq!(fail[0].ops, fail[1].ops);
     }
 
     #[test]
