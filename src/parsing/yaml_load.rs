@@ -556,7 +556,7 @@ impl SyntaxDefinition {
 
         Ok(MatchOperation::Embed {
             contexts: embed_contexts,
-            escape: escape_info,
+            escape: Box::new(escape_info),
             pop_count,
         })
     }

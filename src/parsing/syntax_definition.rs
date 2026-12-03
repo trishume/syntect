@@ -272,7 +272,7 @@ pub enum MatchOperation {
     /// region for normal patterns.
     Embed {
         contexts: Vec<ContextReference>,
-        escape: EscapeInfo,
+        escape: Box<EscapeInfo>,
         /// Number of contexts to pop before pushing the embedded contexts.
         /// In Sublime Text, `pop: N` combined with `embed:` pops N contexts
         /// then pushes the embedded syntax with escape priority.

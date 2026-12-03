@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Breaking changes
+- `MatchOperation::Embed`'s `escape` is a `Box<EscapeInfo>`, which takes a pattern from 1024 bytes to 272 with the prefilter boxed too
 
 - `ParseState::parse_line` now returns `Result<ParseLineOutput, ParsingError>` instead of a bare `Vec` [#614]
 - `MatchOperation` enum: new `Branch`, `Fail` [#614], and `Embed` [#615] variants

@@ -27,7 +27,7 @@ use std::sync::OnceLock;
 pub struct Regex {
     regex_str: String,
     regex: OnceLock<regex_impl::Regex>,
-    prefilter: OnceLock<Option<Prefilter>>,
+    prefilter: OnceLock<Option<Box<Prefilter>>>,
     /// Lazily-compiled variant that won't match zero-length strings.
     /// Used for `MatchOperation::None` patterns, where a zero-width match
     /// would stall the parser at the same position.
@@ -309,8 +309,8 @@ impl Regex {
 
     fn prefilter(&self) -> Option<&Prefilter> {
         self.prefilter
-            .get_or_init(|| Prefilter::extract(&self.regex_str))
-            .as_ref()
+            .get_or_init(|| Prefilter::extract(&self.regex_str).map(Box::new))
+            .as_deref()
     }
 
     fn regex(&self) -> &regex_impl::Regex {
