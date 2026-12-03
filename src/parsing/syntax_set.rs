@@ -397,7 +397,10 @@ impl SyntaxSet {
 
         let mut context_map = HashMap::new();
         for (syntax_index, syntax) in syntaxes.iter().enumerate() {
-            for (context_index, context) in syntax.contexts().iter().enumerate() {
+            let Ok(contexts) = syntax.contexts() else {
+                continue;
+            };
+            for (context_index, context) in contexts.iter().enumerate() {
                 context_map.insert(
                     ContextId {
                         syntax_index,
@@ -423,7 +426,13 @@ impl SyntaxSet {
                 ..
             } = syntax;
 
-            let lazy_contexts = LazyContexts::deserialize(&serialized_lazy_contexts[..]);
+            // A corrupt blob cannot be rebuilt. An empty context map keeps
+            // `into_builder` from panicking; parsing still reports the error.
+            let lazy_contexts = LazyContexts::deserialize(&serialized_lazy_contexts[..])
+                .unwrap_or_else(|_| LazyContexts {
+                    context_ids: HashMap::new(),
+                    contexts: Vec::new(),
+                });
             let mut builder_contexts = HashMap::with_capacity(lazy_contexts.context_ids.len());
             for (name, context_id) in lazy_contexts.context_ids {
                 if let Some(context) = context_map.remove(&context_id) {
@@ -464,7 +473,7 @@ impl SyntaxSet {
             .get(context_id.syntax_index)
             .ok_or(ParsingError::MissingContext(*context_id))?;
         syntax
-            .contexts()
+            .contexts()?
             .get(context_id.context_index)
             .ok_or(ParsingError::MissingContext(*context_id))
     }
@@ -482,7 +491,10 @@ impl SyntaxSet {
         for syntax in syntaxes {
             let SyntaxReference { name, scope, .. } = syntax;
 
-            for context in syntax.contexts() {
+            let Ok(contexts) = syntax.contexts() else {
+                continue;
+            };
+            for context in contexts {
                 Self::find_unlinked_contexts_in_context(
                     name,
                     scope,
@@ -536,23 +548,31 @@ impl SyntaxSet {
 }
 
 impl SyntaxReference {
-    pub(crate) fn context_ids(&self) -> &HashMap<String, ContextId> {
-        &self.lazy_contexts().context_ids
+    pub(crate) fn context_ids(&self) -> Result<&HashMap<String, ContextId>, ParsingError> {
+        Ok(&self.lazy_contexts()?.context_ids)
     }
 
-    fn contexts(&self) -> &[Context] {
-        &self.lazy_contexts().contexts
+    fn contexts(&self) -> Result<&[Context], ParsingError> {
+        Ok(self.lazy_contexts()?.contexts.as_slice())
     }
 
-    fn lazy_contexts(&self) -> &LazyContexts {
-        self.lazy_contexts
-            .get_or_init(|| LazyContexts::deserialize(&self.serialized_lazy_contexts[..]))
+    fn lazy_contexts(&self) -> Result<&LazyContexts, ParsingError> {
+        if let Some(contexts) = self.lazy_contexts.get() {
+            return Ok(contexts);
+        }
+        let parsed = LazyContexts::deserialize(&self.serialized_lazy_contexts)
+            .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))?;
+        // Another thread may have stored the same bytes first.
+        let _ = self.lazy_contexts.set(parsed);
+        self.lazy_contexts.get().ok_or_else(|| {
+            ParsingError::CorruptLazyContexts("syntax context data is corrupt".to_string())
+        })
     }
 }
 
 impl LazyContexts {
-    fn deserialize(data: &[u8]) -> LazyContexts {
-        crate::dumps::from_reader(data).expect("data is not corrupt or out of sync with the code")
+    fn deserialize(data: &[u8]) -> Result<LazyContexts, crate::dumps::DumpError> {
+        crate::dumps::from_reader(data)
     }
 }
 
@@ -1725,7 +1745,7 @@ mod tests {
         assert_eq!(syntax.scope, rails_scope);
         // unreachable!();
         let main_context = ps
-            .get_context(&syntax.context_ids()["main"])
+            .get_context(&syntax.context_ids().expect("lazy contexts")["main"])
             .expect("#[cfg(test)]");
         let count = syntax_definition::context_iter(&ps, main_context).count();
         assert_eq!(count, 185);
@@ -2128,7 +2148,7 @@ mod tests {
         syntax_set: &SyntaxSet,
         syntax: &SyntaxReference,
     ) {
-        for (name, id) in syntax.context_ids() {
+        for (name, id) in syntax.context_ids().expect("lazy contexts") {
             if name == "__main" || name == "__named_main" || name == "__start" {
                 // Skip special contexts
                 continue;
@@ -2244,7 +2264,10 @@ mod tests {
 
         let syntax = ss.find_syntax_by_name("Child").unwrap();
         // Child should have the 'string' context inherited from Base
-        assert!(syntax.context_ids().contains_key("string"));
+        assert!(syntax
+            .context_ids()
+            .expect("lazy contexts")
+            .contains_key("string"));
     }
 
     #[test]
@@ -2795,7 +2818,7 @@ mod tests {
         let ss = builder.build();
 
         let child_ref = ss.find_syntax_by_name("Child").unwrap();
-        let context_ids = child_ref.context_ids();
+        let context_ids = child_ref.context_ids().expect("lazy contexts");
 
         // Per Sublime spec: a child whose parents derive from different bases should be rejected.
         // Syntect currently silently merges both, so it will have contexts from both unrelated bases.
@@ -2855,7 +2878,7 @@ mod tests {
         let ss = builder.build();
 
         let parent_ref = ss.find_syntax_by_name("ParentV2").unwrap();
-        let context_ids = parent_ref.context_ids();
+        let context_ids = parent_ref.context_ids().expect("lazy contexts");
 
         // Per Sublime spec: a v2 syntax extending a v1 base is invalid (version mismatch).
         // The extends should not be applied. Syntect currently silently merges regardless,
@@ -2932,7 +2955,7 @@ mod tests {
         let ss = builder.build();
 
         let child_ref = ss.find_syntax_by_name("ChildV2").unwrap();
-        let context_ids = child_ref.context_ids();
+        let context_ids = child_ref.context_ids().expect("lazy contexts");
 
         // Per Sublime spec: a v2 syntax extending a v1 parent is invalid (version mismatch).
         // The extends should not be applied. Syntect currently silently merges regardless,
@@ -3839,7 +3862,7 @@ mod tests {
         let child_ref = ss.find_syntax_by_name("Child").unwrap();
 
         // Child should have contexts from both parents and itself
-        let context_ids = child_ref.context_ids();
+        let context_ids = child_ref.context_ids().expect("lazy contexts");
         assert!(
             context_ids.contains_key("main"),
             "should inherit main from Base"
@@ -3989,5 +4012,34 @@ mod tests {
             &name_to_index,
         );
         assert_eq!(result, None, "non-matching path should return None");
+    }
+
+    /// A dump stores each syntax's contexts as bytes and parses them on
+    /// first use. Bytes that are not a dump must not panic that first use.
+    #[test]
+    fn corrupt_lazy_contexts_are_an_error() {
+        let syntax = SyntaxDefinition::load_from_str(
+            r#"
+            name: Tiny
+            scope: source.tiny
+            file_extensions: [tiny]
+            contexts:
+              main:
+                - match: 'x'
+                  scope: keyword.tiny
+            "#,
+            true,
+            None,
+        )
+        .unwrap();
+        let mut builder = SyntaxSetBuilder::new();
+        builder.add(syntax);
+        let mut ss = builder.build();
+        ss.syntaxes[0].serialized_lazy_contexts = b"not-a-dump".to_vec();
+        let mut state = ParseState::new(&ss.syntaxes[0]);
+        let err = state
+            .parse_line("x\n", &ss)
+            .expect_err("corrupt context bytes are an error");
+        assert!(matches!(err, ParsingError::CorruptLazyContexts(_)), "{err}");
     }
 }
