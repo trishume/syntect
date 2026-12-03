@@ -47,7 +47,7 @@ to fetch all the required dependencies for running the tests.
 - [x] Include a compressed dump of all the default syntax definitions in the library binary so users don't have to manage a folder of syntaxes.
 - [x] Well documented, I've tried to add a useful documentation comment to everything that isn't utterly self explanatory.
 - [x] Built-in output to coloured HTML `<pre>` tags or 24-bit colour ANSI terminal escape sequences.
-- [x] Nearly complete compatibility with Sublime Text 3, including lots of edge cases. Passes nearly all of Sublime's syntax tests, see [issue 59](https://github.com/trishume/syntect/issues/59).
+- [x] Nearly complete compatibility with Sublime Text, including lots of edge cases. Passes all of Sublime's syntax tests in `testdata/Packages` on both regex engines, see [#59](https://github.com/trishume/syntect/issues/59) and [#705](https://github.com/trishume/syntect/pull/705).
 - [x] Load up quickly, currently in around 23ms but could potentially be even faster.
 
 ## Screenshots
