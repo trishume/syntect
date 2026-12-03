@@ -122,6 +122,17 @@ All measurements were taken on a mid 2012 15" retina Macbook Pro, my new 2019 Ma
 Syntect makes heavy use of [cargo features](http://doc.crates.io/manifest.html#the-features-section), to support users who require only a subset of functionality.
 In particular, it is possible to use the highlighting component of syntect without the parser (for instance when hand-rolling a higher performance parser for a particular language), by adding `default-features = false` to the syntect entry in your `Cargo.toml`.
 
+If you disable default features and enable `parsing` explicitly, also enable
+a regex backend: `regex-onig` or `regex-fancy`. This applies to documentation
+builds as well. For example, to build the parser docs without Oniguruma:
+
+```bash
+cargo doc --no-default-features --features parsing,regex-fancy --no-deps
+```
+
+If your own crate fails to build its docs with an unresolved `regex_impl` in
+syntect, check that its documentation build enables one of those backends.
+
 For more information on available features, see the features section in `Cargo.toml`.
 
 ## Pure Rust `fancy-regex` mode, without `onig`
