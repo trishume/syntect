@@ -1,4 +1,5 @@
 //! What a definition is supposed to produce, each case settled against Sublime Text.
+#![cfg(feature = "yaml-load")]
 
 mod sublime_text {
     use serde_json::Value;

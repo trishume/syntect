@@ -95,6 +95,44 @@ regex-syntax.opt-level = 2
 [lib]
 bench = false
 
+# What each example needs, so that a build without it skips the example
+# rather than failing on it.
+[[example]]
+name = "gendata"
+required-features = ["yaml-load", "plist-load"]
+
+[[example]]
+name = "latex-demo"
+required-features = ["default-syntaxes", "default-themes"]
+
+[[example]]
+name = "parsyncat"
+required-features = ["default-syntaxes", "default-themes", "yaml-load"]
+
+[[example]]
+name = "synhtml"
+required-features = ["html", "default-syntaxes", "default-themes"]
+
+[[example]]
+name = "synhtml-css-classes"
+required-features = ["html", "default-syntaxes", "default-themes", "yaml-load"]
+
+[[example]]
+name = "syncat"
+required-features = ["default-syntaxes", "default-themes", "yaml-load", "plist-load"]
+
+[[example]]
+name = "synops"
+required-features = ["yaml-load"]
+
+[[example]]
+name = "synstats"
+required-features = ["default-syntaxes", "yaml-load"]
+
+[[example]]
+name = "syntest"
+required-features = ["default-syntaxes", "yaml-load"]
+
 [[bench]]
 name = "highlighting"
 harness = false

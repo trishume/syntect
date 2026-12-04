@@ -350,12 +350,15 @@ impl SyntaxSet {
     /// text:
     ///
     /// ```
+    /// # #[cfg(feature = "default-syntaxes")]
+    /// # {
     /// use syntect::parsing::SyntaxSet;
     /// let ss = SyntaxSet::load_defaults_newlines();
     /// let syntax = ss.find_syntax_for_file("testdata/highlight_test.erb")
     ///     .unwrap() // for IO errors, you may want to use try!() or another plain text fallback
     ///     .unwrap_or_else(|| ss.find_syntax_plain_text());
     /// assert_eq!(syntax.name, "HTML (Rails)");
+    /// # }
     /// ```
     pub fn find_syntax_for_file<P: AsRef<Path>>(
         &self,
@@ -390,12 +393,15 @@ impl SyntaxSet {
     ///
     /// # Examples
     /// ```
+    /// # #[cfg(feature = "yaml-load")]
+    /// # {
     /// use syntect::parsing::SyntaxSetBuilder;
     /// let mut builder = SyntaxSetBuilder::new();
     /// builder.add_plain_text_syntax();
     /// let ss = builder.build();
     /// let syntax = ss.find_syntax_by_token("rs").unwrap_or_else(|| ss.find_syntax_plain_text());
     /// assert_eq!(syntax.name, "Plain Text");
+    /// # }
     /// ```
     ///
     /// [`add_plain_text_syntax`]: struct.SyntaxSetBuilder.html#method.add_plain_text_syntax
@@ -2268,6 +2274,7 @@ contexts:
         assert_ops_contain(&ops, &expected);
     }
 
+    #[cfg(feature = "default-syntaxes")]
     #[test]
     fn can_parse_issue219() {
         // Go to builder and back after loading so that build() gets Direct references instead of
@@ -2357,6 +2364,7 @@ contexts:
         assert_prototype_only_on(&["main"], &rebuilt, &rebuilt.syntaxes()[0]);
     }
 
+    #[cfg(feature = "default-syntaxes")]
     #[test]
     fn find_syntax_set_from_line_with_bom() {
         // Regression test for #529

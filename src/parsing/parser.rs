@@ -8614,6 +8614,7 @@ contexts:
         );
     }
 
+    #[cfg(feature = "default-syntaxes")]
     #[test]
     fn erb_escape_captures() {
         let ss = SyntaxSet::load_defaults_newlines();
@@ -8641,6 +8642,7 @@ contexts:
         );
     }
 
+    #[cfg(feature = "default-syntaxes")]
     #[test]
     fn embed_js_in_html() {
         let ss = SyntaxSet::load_defaults_newlines();

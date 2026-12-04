@@ -31,6 +31,8 @@ use std::path::Path;
 /// # Example
 ///
 /// ```
+/// # #[cfg(feature = "default-syntaxes")]
+/// # {
 /// use syntect::html::{ClassedHTMLGenerator, ClassStyle};
 /// use syntect::parsing::SyntaxSet;
 /// use syntect::util::LinesWithEndings;
@@ -48,6 +50,7 @@ use std::path::Path;
 ///     html_generator.parse_html_for_line_which_includes_newline(line);
 /// }
 /// let output_html = html_generator.finalize();
+/// # }
 /// ```
 pub struct ClassedHTMLGenerator<'a> {
     syntax_set: &'a SyntaxSet,
@@ -471,6 +474,8 @@ fn write_css_color(s: &mut String, c: Color) {
 /// # Examples
 ///
 /// ```
+/// # #[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
+/// # {
 /// use syntect::easy::HighlightLines;
 /// use syntect::parsing::SyntaxSet;
 /// use syntect::highlighting::{ThemeSet, Style};
@@ -485,6 +490,7 @@ fn write_css_color(s: &mut String, c: Color) {
 /// let regions = h.highlight_line("5", &ps).unwrap();
 /// let html = styled_line_to_highlighted_html(&regions[..], IncludeBackground::No).unwrap();
 /// assert_eq!(html, "<span style=\"color:#d08770;\">5</span>");
+/// # }
 /// ```
 pub fn styled_line_to_highlighted_html(
     v: &[(Style, &str)],

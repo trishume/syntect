@@ -1,9 +1,8 @@
 use std::{error::Error, fmt::Display, io::Error as IoError};
 
-use syntect::{
-    parsing::{ParseScopeError, ParseSyntaxError},
-    LoadingError,
-};
+#[cfg(feature = "yaml-load")]
+use syntect::parsing::ParseSyntaxError;
+use syntect::{parsing::ParseScopeError, LoadingError};
 
 #[test]
 fn loading_error_bad_path_display() {
@@ -11,6 +10,7 @@ fn loading_error_bad_path_display() {
 }
 
 #[test]
+#[cfg(feature = "yaml-load")]
 fn loading_error_parse_syntax_display() {
     assert_display(
         LoadingError::ParseSyntax(
@@ -31,6 +31,7 @@ fn loading_error_io_source() {
 }
 
 #[test]
+#[cfg(feature = "yaml-load")]
 fn parse_syntax_error_missing_mandatory_key_display() {
     assert_display(
         ParseSyntaxError::MissingMandatoryKey("mandatory_key"),
@@ -39,6 +40,7 @@ fn parse_syntax_error_missing_mandatory_key_display() {
 }
 
 #[test]
+#[cfg(feature = "yaml-load")]
 fn parse_syntax_error_regex_compile_error_display() {
     assert_display(
         ParseSyntaxError::RegexCompileError("[a-Z]".to_owned(), LoadingError::BadPath.into()),
@@ -55,6 +57,7 @@ fn parse_scope_error_display() {
 }
 
 #[test]
+#[cfg(feature = "yaml-load")]
 fn parse_syntax_error_regex_compile_error_source() {
     let error = ParseSyntaxError::RegexCompileError(
         "[[[[[[[[[[[[[[[".to_owned(),
@@ -64,6 +67,7 @@ fn parse_syntax_error_regex_compile_error_source() {
 }
 
 #[test]
+#[cfg(feature = "yaml-load")]
 fn loading_error_parse_syntax_source() {
     let error = LoadingError::ParseSyntax(
         ParseSyntaxError::RegexCompileError("[a-Z]".to_owned(), LoadingError::BadPath.into()),

@@ -81,6 +81,7 @@ impl ThemeSet {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "plist-load")]
     use crate::highlighting::{Color, ThemeSet};
     #[cfg(feature = "plist-load")]
     #[test]

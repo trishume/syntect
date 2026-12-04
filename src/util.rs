@@ -80,6 +80,8 @@ fn write_latex_escaped(s: &mut String, text: &str) {
 /// Usage is similar to the `as_24_bit_terminal_escaped` function:
 ///
 /// ```
+/// # #[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
+/// # {
 /// use syntect::easy::HighlightLines;
 /// use syntect::parsing::SyntaxSet;
 /// use syntect::highlighting::{ThemeSet,Style};
@@ -98,6 +100,7 @@ fn write_latex_escaped(s: &mut String, text: &str) {
 ///     let escaped = as_latex_escaped(&ranges[..]);
 ///     println!("{}", escaped);
 /// }
+/// # }
 /// ```
 ///
 /// Returned content is intended to be placed inside a fancyvrb

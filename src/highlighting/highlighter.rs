@@ -389,11 +389,17 @@ impl<'a> Highlighter<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::highlighting::{Color, FontStyle, Style, ThemeSet};
-    use crate::parsing::{ParseState, ScopeStack};
-    use crate::utils::testdata;
+    use crate::highlighting::{Color, FontStyle, Style};
+    // The tests that parse read the YAML in `testdata/Packages`.
+    #[cfg(feature = "yaml-load")]
+    use crate::{
+        highlighting::ThemeSet,
+        parsing::{ParseState, ScopeStack},
+        utils::testdata,
+    };
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn can_parse() {
         let ps = &*testdata::PACKAGES_SYN_SET;
         let mut state = {
@@ -433,6 +439,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn can_parse_with_highlight_state_from_cache() {
         let ps = &*testdata::PACKAGES_SYN_SET;
         let mut state = {
@@ -606,6 +613,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn test_ranges() {
         let ps = &*testdata::PACKAGES_SYN_SET;
         let mut state = {

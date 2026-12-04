@@ -22,6 +22,8 @@ use std::path::Path;
 /// Prints colored lines of a string to the terminal
 ///
 /// ```
+/// # #[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
+/// # {
 /// use syntect::easy::HighlightLines;
 /// use syntect::parsing::SyntaxSet;
 /// use syntect::highlighting::{ThemeSet, Style};
@@ -39,6 +41,7 @@ use std::path::Path;
 ///     let escaped = as_24_bit_terminal_escaped(&ranges[..], true);
 ///     print!("{}", escaped);
 /// }
+/// # }
 /// ```
 pub struct HighlightLines<'a> {
     highlighter: Highlighter<'a>,
@@ -130,6 +133,8 @@ impl<'a> HighlightFile<'a> {
     /// as well as being slightly faster since it can re-use a line buffer.
     ///
     /// ```
+    /// # #[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
+    /// # {
     /// use syntect::parsing::SyntaxSet;
     /// use syntect::highlighting::{ThemeSet, Style};
     /// use syntect::util::as_24_bit_terminal_escaped;
@@ -152,11 +157,14 @@ impl<'a> HighlightFile<'a> {
     /// }
     /// # Ok(())
     /// # }
+    /// # }
     /// ```
     ///
     /// This example uses `reader.lines()` to get lines without a newline character, it's simpler but may break on rare tricky cases.
     ///
     /// ```
+    /// # #[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
+    /// # {
     /// use syntect::parsing::SyntaxSet;
     /// use syntect::highlighting::{ThemeSet, Style};
     /// use syntect::util::as_24_bit_terminal_escaped;
@@ -172,6 +180,7 @@ impl<'a> HighlightFile<'a> {
     ///     let regions: Vec<(Style, &str)> = highlighter.highlight_lines.highlight_line(&line, &ss).unwrap();
     ///     println!("{}", as_24_bit_terminal_escaped(&regions[..], true));
     /// }
+    /// # }
     /// ```
     pub fn new<P: AsRef<Path>>(
         path_obj: P,

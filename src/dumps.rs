@@ -275,6 +275,7 @@ mod tests {
     #[test]
     fn can_dump_and_load() {
         use super::*;
+        use crate::parsing::SyntaxSet;
         use crate::utils::testdata;
 
         let ss = &*testdata::PACKAGES_SYN_SET;
