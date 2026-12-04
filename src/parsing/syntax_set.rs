@@ -62,8 +62,6 @@ pub struct SyntaxReference {
     pub scope: Scope,
     pub first_line_match: Option<String>,
     pub hidden: bool,
-    #[serde(serialize_with = "ordered_map")]
-    pub variables: HashMap<String, String>,
     /// The version of the sublime-syntax format (1 or 2). Default is 1.
     #[serde(default = "default_syntax_version")]
     pub version: u32,
@@ -128,6 +126,9 @@ fn default_syntax_version() -> u32 {
 /// pattern, so this is about a tenth of a set's packed contexts (#541).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct LazyContexts {
+    // TODO: this changes the visiblity. Could expose a `.variables()` method that exposes the info
+    #[serde(serialize_with = "ordered_map")]
+    pub variables: HashMap<String, String>,
     #[serde(serialize_with = "ordered_map")]
     pub(crate) context_ids: HashMap<String, ContextId>,
     pub(crate) contexts: Vec<Context>,
@@ -436,13 +437,14 @@ impl SyntaxSet {
         // that syntax still reports the error.
         let mut context_map = HashMap::new();
         let mut all_context_ids = Vec::with_capacity(syntaxes.len());
+        let mut all_variables = Vec::with_capacity(syntaxes.len());
         for (syntax_index, syntax) in syntaxes.iter().enumerate() {
-            let Ok(lazy) =
-                LazyContexts::unpack(&syntax.serialized_lazy_contexts, &syntax.variables, true)
-            else {
+            let Ok(lazy) = LazyContexts::unpack(&syntax.serialized_lazy_contexts, true) else {
                 all_context_ids.push(HashMap::new());
+                all_variables.push(HashMap::new());
                 continue;
             };
+            all_variables.push(lazy.variables);
             for (context_index, context) in lazy.contexts.into_iter().enumerate() {
                 context_map.insert(
                     ContextId {
@@ -457,14 +459,15 @@ impl SyntaxSet {
 
         let mut builder_syntaxes = Vec::with_capacity(syntaxes.len());
 
-        for (syntax, context_ids) in syntaxes.into_iter().zip(all_context_ids) {
+        for ((syntax, context_ids), variables) in
+            syntaxes.into_iter().zip(all_context_ids).zip(all_variables)
+        {
             let SyntaxReference {
                 name,
                 file_extensions,
                 scope,
                 first_line_match,
                 hidden,
-                variables,
                 version,
                 ..
             } = syntax;
@@ -640,7 +643,7 @@ impl SyntaxReference {
         if let Some(contexts) = self.lazy_contexts.get() {
             return Ok(contexts);
         }
-        let parsed = LazyContexts::unpack(&self.serialized_lazy_contexts, &self.variables, false)?;
+        let parsed = LazyContexts::unpack(&self.serialized_lazy_contexts, false)?;
         // Another thread may have stored the same bytes first.
         let _ = self.lazy_contexts.set(parsed);
         self.lazy_contexts.get().ok_or_else(|| {
@@ -656,13 +659,13 @@ impl LazyContexts {
     fn pack(
         context_ids: HashMap<String, ContextId>,
         mut contexts: Vec<Context>,
-        variables: &HashMap<String, String>,
+        variables: HashMap<String, String>,
         lines_include_newline: bool,
     ) -> Vec<u8> {
         let mut as_written = Vec::new();
         each_regex(&mut contexts, |regex, raw| {
             let remade = raw.as_deref().and_then(|raw| {
-                crate::parsing::rewrite::resolve(raw, variables, lines_include_newline).ok()
+                crate::parsing::rewrite::resolve(raw, &variables, lines_include_newline).ok()
             });
             if remade.as_deref() == Some(regex.regex_str()) {
                 as_written.push(raw.take());
@@ -672,6 +675,7 @@ impl LazyContexts {
             }
         });
         crate::dumps::dump_binary(&LazyContexts {
+            variables,
             context_ids,
             contexts,
             as_written,
@@ -684,7 +688,6 @@ impl LazyContexts {
     /// only a set being taken apart to build another needs.
     fn unpack(
         data: &[u8],
-        variables: &HashMap<String, String>,
         keep_written: bool,
     ) -> Result<LazyContexts, ParsingError> {
         let corrupt = |err: String| ParsingError::CorruptLazyContexts(err);
@@ -699,7 +702,7 @@ impl LazyContexts {
             };
             match crate::parsing::rewrite::resolve(
                 &as_written,
-                variables,
+                &lazy.variables,
                 lazy.lines_include_newline,
             ) {
                 Ok(pattern) => *regex = crate::parsing::regex::interned(pattern),
@@ -872,6 +875,7 @@ impl SyntaxSetBuilder {
             })
             .collect();
 
+        let mut syntax_variables = Vec::new();
         let mut syntaxes = Vec::with_capacity(syntax_definitions.len());
         let mut all_context_ids = Vec::new();
         let mut all_contexts = vec![Vec::new(); syntax_definitions.len()];
@@ -915,12 +919,12 @@ impl SyntaxSetBuilder {
                 scope,
                 first_line_match,
                 hidden,
-                variables,
                 version,
                 lazy_contexts: OnceLock::new(),
                 serialized_lazy_contexts: Vec::new(), // initialized in the last step
             };
             syntaxes.push(syntax);
+            syntax_variables.push(variables);
             all_context_ids.push(context_ids);
         }
 
@@ -991,11 +995,11 @@ impl SyntaxSetBuilder {
         //  * the algorithms above
         //  * the borrow checker
         // makes it necessary to set these up as the last step.
-        for syntax in &mut syntaxes {
+        for (syntax, variables) in syntaxes.iter_mut().zip(syntax_variables.into_iter()) {
             syntax.serialized_lazy_contexts = LazyContexts::pack(
                 all_context_ids.remove(0),
                 all_contexts.remove(0),
-                &syntax.variables,
+                variables,
                 lines_include_newline,
             );
         }
