@@ -147,11 +147,8 @@ pub fn dump_to_uncompressed_file<T: Serialize, P: AsRef<Path>>(
 }
 
 /// The same as [`dump_to_uncompressed_file`], to a writer
-/// rather than to a path.
-///
-/// A caller that caches a merged syntax set with a fingerprint in front of the
-/// dump, so that the two cannot be found disagreeing, needs somewhere to write
-/// it that is not the start of a file.
+/// rather than to a path: for a dump that goes somewhere other than the start
+/// of a file of its own, such as after a header the caller writes first.
 #[cfg(feature = "dump-create")]
 pub fn dump_uncompressed_to_writer<T: Serialize, W: Write>(
     to_dump: &T,
