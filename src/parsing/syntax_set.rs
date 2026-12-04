@@ -828,22 +828,31 @@ impl LazyContexts {
             lazy.written = Vec::new();
         }
         let as_written = std::mem::take(&mut lazy.as_written);
-        let mut written = as_written.into_iter();
+        let mut written = as_written.iter();
+        // A syntax writes many of its patterns more than once: each is made once.
+        let mut made: HashMap<&str, Regex> = HashMap::new();
         let mut failed = None;
         each_regex(&mut lazy.contexts, |regex, raw| {
             let Some(Some(as_written)) = written.next() else {
                 return;
             };
-            match crate::parsing::rewrite::resolve(
-                &as_written,
-                &lazy.variables,
-                lazy.lines_include_newline,
-            ) {
-                Ok(pattern) => *regex = crate::parsing::regex::interned(pattern),
-                Err(cycle) => failed = Some(format!("variable cycle through {}", cycle.0)),
+            if let Some(known) = made.get(&**as_written) {
+                *regex = known.clone();
+            } else {
+                match crate::parsing::rewrite::resolve(
+                    as_written,
+                    &lazy.variables,
+                    lazy.lines_include_newline,
+                ) {
+                    Ok(pattern) => {
+                        *regex = crate::parsing::regex::interned(pattern);
+                        made.insert(as_written, regex.clone());
+                    }
+                    Err(cycle) => failed = Some(format!("variable cycle through {}", cycle.0)),
+                }
             }
             if keep_written {
-                *raw = Some(as_written);
+                *raw = Some(as_written.clone());
             }
         });
         if !keep_written {
