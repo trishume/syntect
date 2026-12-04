@@ -934,6 +934,9 @@ impl SyntaxSetBuilder {
         lines_include_newline: bool,
     ) -> (Vec<SyntaxDefinition>, Vec<String>) {
         let mut warnings = Vec::new();
+        // The patterns re-resolution has compiled, for all the children at once:
+        // siblings of one parent inherit the same ones.
+        let mut validated = HashSet::new();
 
         // Build lookup maps: name -> index and path-suffix -> index
         let mut name_to_index: HashMap<String, usize> = HashMap::new();
@@ -1264,14 +1267,17 @@ impl SyntaxSetBuilder {
                             lines_include_newline,
                             version: child.version,
                             defer_regex_validation: false,
+                            validated: HashSet::new(),
                         },
                         top_level_scope,
                     );
                 }
 
-                if let Err(e) =
-                    crate::parsing::yaml_load::re_resolve_all_regexes(child, lines_include_newline)
-                {
+                if let Err(e) = crate::parsing::yaml_load::re_resolve_all_regexes(
+                    child,
+                    lines_include_newline,
+                    &mut validated,
+                ) {
                     warnings.push(format!(
                         "failed to re-resolve regexes for '{}' after extends: {}",
                         child.name, e
@@ -1327,8 +1333,12 @@ impl SyntaxSetBuilder {
                 // Its regexes were loaded unvalidated, waiting for the
                 // parent's variables; one that cannot compile panics the first
                 // search that reaches it (#564), so it keeps none.
-                if crate::parsing::yaml_load::re_resolve_all_regexes(syntax, lines_include_newline)
-                    .is_err()
+                if crate::parsing::yaml_load::re_resolve_all_regexes(
+                    syntax,
+                    lines_include_newline,
+                    &mut validated,
+                )
+                .is_err()
                 {
                     syntax.contexts.clear();
                 }
@@ -1353,6 +1363,7 @@ impl SyntaxSetBuilder {
                             lines_include_newline,
                             version: syntax.version,
                             defer_regex_validation: false,
+                            validated: HashSet::new(),
                         },
                         top_level_scope,
                     );

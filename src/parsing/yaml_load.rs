@@ -1,7 +1,7 @@
 use super::regex::{Regex, Region};
 use super::scope::*;
 use super::syntax_definition::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::ops::DerefMut;
 use std::path::Path;
@@ -75,6 +75,8 @@ pub(crate) struct ParserState<'a> {
     /// yet at load time. The regexes will be re-validated by
     /// `re_resolve_all_regexes` after `resolve_extends` merges variables.
     pub(crate) defer_regex_validation: bool,
+    /// The patterns this load has already compiled: see [`validate_once`].
+    pub(crate) validated: HashSet<String>,
 }
 
 // `__start` must not include prototypes from the actual syntax definition,
@@ -158,6 +160,7 @@ impl SyntaxDefinition {
             lines_include_newline,
             version,
             defer_regex_validation: has_extends,
+            validated: HashSet::new(),
         };
 
         let mut contexts = SyntaxDefinition::parse_contexts(contexts_hash, &mut state)?;
@@ -587,7 +590,10 @@ impl SyntaxDefinition {
         }
     }
 
-    fn parse_regex(raw_regex: &str, state: &ParserState<'_>) -> Result<String, ParseSyntaxError> {
+    fn parse_regex(
+        raw_regex: &str,
+        state: &mut ParserState<'_>,
+    ) -> Result<String, ParseSyntaxError> {
         let regex = Self::resolve_variables(raw_regex, state)?;
         let regex = replace_posix_char_classes(regex);
         let regex = tidy_regex(regex);
@@ -600,7 +606,7 @@ impl SyntaxDefinition {
             regex_for_no_newlines(regex)
         };
         if !state.defer_regex_validation {
-            Self::try_compile_regex(&regex)?;
+            validate_once(&regex, &mut state.validated)?;
         }
         Ok(regex)
     }
@@ -733,6 +739,7 @@ pub(crate) fn re_resolve_regex(
     raw: &str,
     variables: &HashMap<String, String>,
     lines_include_newline: bool,
+    validated: &mut HashSet<String>,
 ) -> Result<String, ParseSyntaxError> {
     let variable_regex = Regex::new(r"\{\{([A-Za-z0-9_]+)\}\}".into());
     let state = ReResolveState {
@@ -747,8 +754,21 @@ pub(crate) fn re_resolve_regex(
     } else {
         regex_for_no_newlines(regex)
     };
-    SyntaxDefinition::try_compile_regex(&regex)?;
+    validate_once(&regex, validated)?;
     Ok(regex)
+}
+
+/// Compiles a pattern to see that it can be, unless `validated` says it already
+/// has been. A definition repeats its patterns through its variables, and every
+/// child of an `extends` re-resolves all it inherited, so one string is asked
+/// many times; compiling is most of what loading a definition costs, and what
+/// it finds out is thrown away.
+fn validate_once(regex: &str, validated: &mut HashSet<String>) -> Result<(), ParseSyntaxError> {
+    if !validated.contains(regex) {
+        SyntaxDefinition::try_compile_regex(regex)?;
+        validated.insert(regex.to_owned());
+    }
+    Ok(())
 }
 
 struct ReResolveState<'a> {
@@ -835,20 +855,25 @@ pub(crate) fn filter_captures_to_consuming_groups(syntax: &mut SyntaxDefinition)
 pub(crate) fn re_resolve_all_regexes(
     syntax: &mut SyntaxDefinition,
     lines_include_newline: bool,
+    validated: &mut HashSet<String>,
 ) -> Result<(), ParseSyntaxError> {
     for context in syntax.contexts.values_mut() {
         for pattern in &mut context.patterns {
             if let Pattern::Match(ref mut match_pat) = pattern {
                 if let Some(ref raw) = match_pat.raw_regex_str {
                     let new_regex_str =
-                        re_resolve_regex(raw, &syntax.variables, lines_include_newline)?;
+                        re_resolve_regex(raw, &syntax.variables, lines_include_newline, validated)?;
                     match_pat.regex = Regex::new(new_regex_str);
                 }
                 // Also re-resolve the escape regex for embed operations
                 if let MatchOperation::Embed { ref mut escape, .. } = match_pat.operation {
                     if let Some(ref raw) = escape.raw_escape_regex_str {
-                        let new_regex_str =
-                            re_resolve_regex(raw, &syntax.variables, lines_include_newline)?;
+                        let new_regex_str = re_resolve_regex(
+                            raw,
+                            &syntax.variables,
+                            lines_include_newline,
+                            validated,
+                        )?;
                         escape.escape_regex = Regex::new(new_regex_str);
                     }
                 }
@@ -1505,6 +1530,18 @@ mod tests {
         ] {
             assert_eq!(tidy_regex(pattern.into()), pattern);
         }
+    }
+
+    #[test]
+    fn a_pattern_is_compiled_once_and_a_bad_one_is_refused_every_time() {
+        let mut validated = HashSet::new();
+        assert!(validate_once("ab+", &mut validated).is_ok());
+        assert!(validated.contains("ab+"));
+        assert!(validate_once("ab+", &mut validated).is_ok());
+        for _ in 0..2 {
+            assert!(validate_once("a(b", &mut validated).is_err());
+        }
+        assert_eq!(validated.len(), 1);
     }
 
     #[test]
