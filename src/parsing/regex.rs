@@ -103,27 +103,38 @@ pub(crate) fn interned(regex_str: String) -> Regex {
 /// than from the compiled regex — the engine is Oniguruma and does not offer
 /// this, and `regex-syntax` is already here to pre-test patterns.
 #[derive(Debug)]
-enum Prefilter {
+struct Prefilter {
+    literals: Literals,
+    /// Every match starts with one of the literals, so no match starts before
+    /// the first of them; false for suffixes, and where `\G` ties a match to
+    /// where the search began.
+    starts: bool,
+}
+
+#[derive(Debug)]
+enum Literals {
     /// One required prefix: the common case, and the cheapest.
     One(memchr::memmem::Finder<'static>),
-    /// An alternation of them — `(?:pub|fn|let)` — searched together.
+    /// An alternation of them — `(?:pub|fn|let)` — searched together, leftmost first.
     Any(Box<aho_corasick::AhoCorasick>),
     /// The same with SIMD, where the CPU and the literals allow it.
     Packed(Box<aho_corasick::packed::Searcher>),
 }
 
 impl Prefilter {
-    /// Could a match lie anywhere in this text?
+    /// Where in this text a match could first start, or `None` when no match
+    /// is possible there at all.
     ///
-    /// Conservative in one direction only: `true` means "run the engine", and
-    /// is always allowed to be wrong. `false` means no match is possible, and
-    /// has to be right.
-    fn maybe(&self, haystack: &[u8]) -> bool {
-        match self {
-            Prefilter::One(finder) => finder.find(haystack).is_some(),
-            Prefilter::Any(set) => set.is_match(haystack),
-            Prefilter::Packed(set) => set.find(haystack).is_some(),
-        }
+    /// Conservative in one direction only: an offset earlier than the truth
+    /// only costs the engine positions it rules out itself, and `None` has to
+    /// be right.
+    fn first(&self, haystack: &[u8]) -> Option<usize> {
+        let at = match &self.literals {
+            Literals::One(finder) => finder.find(haystack),
+            Literals::Any(set) => set.find(haystack).map(|m| m.start()),
+            Literals::Packed(set) => set.find(haystack).map(|m| m.start()),
+        }?;
+        Some(if self.starts { at } else { 0 })
     }
 
     /// The literals every match of `pattern` must start with, or else end
@@ -161,6 +172,8 @@ impl Prefilter {
         //
         // What every match ends with is in the rest of the line as surely as
         // what it starts with, and is the answer for `\s*::` or `\w+\s*<`.
+        let spelled = spelled(pattern);
+        let pattern = spelled.as_str();
         let widened = widened(pattern);
         let readings: [Option<&str>; 5] = [
             Some(pattern),
@@ -169,18 +182,31 @@ impl Prefilter {
             lookahead_head(pattern).and_then(lookaround_free_head),
             widened.as_deref(),
         ];
+        // Oniguruma's `\G` matches where the search began, so moving the start moves it.
+        let movable = !pattern.contains("\\G");
         let found = readings
             .into_iter()
             .flatten()
             .filter_map(parse)
             .find_map(|hir| {
-                Self::of(Extractor::new().kind(ExtractKind::Prefix).extract(&hir))
-                    .or_else(|| Self::of(Extractor::new().kind(ExtractKind::Suffix).extract(&hir)))
+                let prefix = Self::of(Extractor::new().kind(ExtractKind::Prefix).extract(&hir));
+                match prefix {
+                    Some(literals) => Some(Prefilter {
+                        literals,
+                        starts: movable,
+                    }),
+                    None => Self::of(Extractor::new().kind(ExtractKind::Suffix).extract(&hir)).map(
+                        |literals| Prefilter {
+                            literals,
+                            starts: false,
+                        },
+                    ),
+                }
             });
         found
     }
 
-    fn of(seq: regex_syntax::hir::literal::Seq) -> Option<Prefilter> {
+    fn of(seq: regex_syntax::hir::literal::Seq) -> Option<Literals> {
         let literals = seq.literals()?;
         // An empty literal is in everything and rules nothing out; one that
         // is long enough to be worth searching for is the point.
@@ -195,16 +221,20 @@ impl Prefilter {
         }
         if let [only] = literals {
             let owned: Vec<u8> = only.as_bytes().to_vec();
-            return Some(Prefilter::One(
+            return Some(Literals::One(
                 memchr::memmem::Finder::new(&owned).into_owned(),
             ));
         }
         let mut packed = aho_corasick::packed::Config::new().builder();
         if let Some(set) = packed.extend(literals.iter().map(|l| l.as_bytes())).build() {
-            return Some(Prefilter::Packed(Box::new(set)));
+            return Some(Literals::Packed(Box::new(set)));
         }
-        let set = aho_corasick::AhoCorasick::new(literals.iter().map(|l| l.as_bytes())).ok()?;
-        Some(Prefilter::Any(Box::new(set)))
+        // Leftmost, since the standard kind reports the match that ends first.
+        let set = aho_corasick::AhoCorasick::builder()
+            .match_kind(aho_corasick::MatchKind::LeftmostFirst)
+            .build(literals.iter().map(|l| l.as_bytes()))
+            .ok()?;
+        Some(Literals::Any(Box::new(set)))
     }
 }
 
@@ -428,6 +458,60 @@ fn widened(pattern: &str) -> Option<String> {
     Some(out)
 }
 
+/// `pattern` with the whitespace and `#` in its character classes escaped.
+///
+/// Under `(?x)` `regex-syntax` skips them in a class as well, and Oniguruma
+/// does not: `(?x: [ \t]*` would read as tabs only, so a match starting with
+/// a space would be one the prefilter put past the start.
+fn spelled(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut class = 0usize;
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                out.push(c);
+                out.extend(chars.next());
+                continue;
+            }
+            '[' => {
+                class += 1;
+                out.push(c);
+                // A `]` first in a class, after any `^`, is a member.
+                if chars.peek() == Some(&'^') {
+                    out.extend(chars.next());
+                }
+                if chars.peek() == Some(&']') {
+                    out.extend(chars.next());
+                }
+                continue;
+            }
+            ']' if class > 0 => class -= 1,
+            '(' if class == 0 && chars.peek() == Some(&'?') => {
+                // A `(?#…)` comment is not structure, and may hold a `[`.
+                out.push(c);
+                out.extend(chars.next());
+                if chars.peek() == Some(&'#') {
+                    for c in chars.by_ref() {
+                        out.push(c);
+                        if c == ')' {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            c if class > 0 && (c.is_whitespace() || c == '#') => {
+                out.push_str(&format!("\\x{{{:x}}}", c as u32));
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The parens and bars of `pattern` that are structure — not escaped, not in
 /// a character class, not in a `(?#…)` comment — with their byte offsets.
 ///
@@ -559,33 +643,54 @@ impl Regex {
         // about to be asked. It is a necessary condition on the *pattern*, so
         // it holds for the not-empty variant too — that one is this pattern
         // with zero-width matches ruled out, which can only ever match less.
+        let mut from = begin;
         if let Some(prefilter) = self.prefilter() {
             // To the end of the text and not of the range: a match starting
             // inside the range may end, and hold its suffix, beyond it.
-            let haystack = &text.as_bytes()[begin.min(text.len())..];
-            if !prefilter.maybe(haystack) {
-                // The whole safety argument for the prefilter, checked rather
-                // than argued, on every debug build and every test run: what
-                // it turned away must be what the engine would have turned
-                // away. `regex-syntax` and Oniguruma are two readings of one
-                // pattern string, and this is where they would disagree.
-                debug_assert!(
-                    !self.regex().search(text, begin, end, None),
-                    "prefilter rejected a line the engine matches: {:?}",
-                    self.inner.regex_str
-                );
-                return false;
+            let skip = begin.min(text.len());
+            match prefilter.first(&text.as_bytes()[skip..]) {
+                // Past the range, Oniguruma would read the start as a backward search.
+                Some(at) if skip + at <= end => from = skip + at,
+                _ => {
+                    // The whole safety argument for the prefilter, checked rather
+                    // than argued, on every debug build and every test run: what
+                    // it turned away must be what the engine would have turned
+                    // away. `regex-syntax` and Oniguruma are two readings of one
+                    // pattern string, and this is where they would disagree.
+                    debug_assert!(
+                        !self.regex().search(text, begin, end, None),
+                        "prefilter rejected a line the engine matches: {:?}",
+                        self.inner.regex_str
+                    );
+                    return false;
+                }
             }
         }
-        if allow_empty {
-            return self
-                .regex()
-                .search(text, begin, end, region.map(|r| &mut r.region));
+        let Some(regex) = (if allow_empty {
+            Some(self.regex())
+        } else {
+            self.regex_not_empty()
+        }) else {
+            return false;
+        };
+        // Skipping to the first literal is what Oniguruma does not do for a
+        // pattern like `(//+)?\n`, which it tries at every position instead.
+        #[cfg(debug_assertions)]
+        if from != begin {
+            debug_assert!(text.is_char_boundary(from));
+            let mut whole = regex_impl::new_region();
+            let mut skipped = regex_impl::new_region();
+            let positions =
+                |region: &regex_impl::Region| (0..100).map(|i| region.pos(i)).collect::<Vec<_>>();
+            let a = regex.search(text, begin, end, Some(&mut whole));
+            let b = regex.search(text, from, end, Some(&mut skipped));
+            debug_assert!(
+                a == b && (!a || positions(&whole) == positions(&skipped)),
+                "prefilter moved the start past a match: {:?}",
+                self.inner.regex_str
+            );
         }
-        match self.regex_not_empty() {
-            Some(regex) => regex.search(text, begin, end, region.map(|r| &mut r.region)),
-            None => false,
-        }
+        regex.search(text, from, end, region.map(|r| &mut r.region))
     }
 
     /// Whether this pattern got a prefilter at all.
@@ -896,6 +1001,43 @@ mod tests {
         assert!(weak.upgrade().is_none());
         let again: Regex = serde_json::from_str(r#""dropped\\d+""#).unwrap();
         assert_eq!(again.regex_str(), "dropped\\d+");
+    }
+
+    #[test]
+    fn a_class_reads_its_whitespace_as_oniguruma_does() {
+        for (pattern, reading) in [
+            ("(?x: [ \\t]* a )", "(?x: [\\x{20}\\t]* a )"),
+            ("[]# ]x", "[]\\x{23}\\x{20}]x"),
+            (r"\[ ]", r"\[ ]"),
+            ("(?#[) [ ]", "(?#[) [\\x{20}]"),
+        ] {
+            assert_eq!(spelled(pattern), reading, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn a_search_starts_at_the_first_literal_and_finds_what_the_engine_does() {
+        let mut region = Region::new();
+        for (pattern, text, found) in [
+            (r"(//+)?\n", "x // y //\n", Some(((7, 10), Some((7, 9))))),
+            (r"(//+)?\n", "x y\n", Some(((3, 4), None))),
+            (
+                "(?x: [ \t]* (`{3}) )",
+                "  ```",
+                Some(((0, 5), Some((2, 5)))),
+            ),
+            (r"ab(?=c|\G)", "xabc", Some(((1, 3), None))),
+        ] {
+            let regex = Regex::new(pattern.to_string());
+            let matched = regex.search(text, 0, text.len(), Some(&mut region), true);
+            assert_eq!(
+                matched.then(|| (region.pos(0).unwrap(), region.pos(1))),
+                found,
+                "{pattern} in {text:?}"
+            );
+        }
+        assert!(Regex::new(r"(//+)?\n".into()).prefilter().unwrap().starts);
+        assert!(!Regex::new(r"ab(?=c|\G)".into()).prefilter().unwrap().starts);
     }
 
     #[test]
