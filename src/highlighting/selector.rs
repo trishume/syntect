@@ -257,7 +257,9 @@ fn parse_conjunction(s: &str) -> Result<SelectorExpr, ParseScopeError> {
 }
 
 /// A `-` is an operator only with whitespace in front of it: scope names carry
-/// dashes (`meta.function.local-symbol`) and always have.
+/// dashes (`meta.function.local-symbol`) and always have. Or with nothing in
+/// front of it: `- comment` is everything that is not a comment, which Sublime
+/// Text scores 1 on `source.c++`, as it does the empty path.
 fn parse_exclusion(s: &str) -> Result<SelectorExpr, ParseScopeError> {
     let mut terms = Vec::new();
     let mut depth = 0usize;
@@ -267,7 +269,9 @@ fn parse_exclusion(s: &str) -> Result<SelectorExpr, ParseScopeError> {
         match c {
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
-            '-' if depth == 0 && i > 0 && bytes[i - 1].is_ascii_whitespace() => {
+            '-' if depth == 0
+                && (s[..i].trim().is_empty() || bytes[i - 1].is_ascii_whitespace()) =>
+            {
                 terms.push(&s[last..i]);
                 last = i + 1;
             }
@@ -375,6 +379,193 @@ impl FromStr for ScopeSelectors {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What Sublime Text 4206's `score_selector` answers, asked by Murci's
+    /// `make oracle` (`tools/sublime-oracle/`, the `selectors` job). Its scores
+    /// are on a scale of its own, so what is compared is whether a selector
+    /// matches, and how the selectors that match one scope rank.
+    const SUBLIME_SCORES: &[(&str, &str, u64)] = &[
+        ("source.c++", "(source.c | source.c++) & comment.block", 0),
+        (
+            "source.c++ comment.block",
+            "(source.c | source.c++) & comment.block",
+            32,
+        ),
+        (
+            "source.c++ comment.line",
+            "(source.c | source.c++) & comment.block",
+            0,
+        ),
+        ("source.c++", "source.c++ & comment.block", 0),
+        ("source.c++ comment.block", "source.c++ & comment.block", 32),
+        ("source.c++ comment.block", "comment.block & source.c++", 32),
+        ("source.c++", "source.c | source.c++", 4),
+        ("source.c++", "source.c, source.c++", 4),
+        ("source.c++", "source.d | source.e", 0),
+        ("source.c++ comment.block", "source.c++ - comment.block", 0),
+        ("source.c++ string.quoted", "source.c++ - comment.block", 4),
+        ("source.c++ comment.block", "source.c++ comment.block", 36),
+        ("source.c++ comment.block", "comment.block source.c++", 0),
+        (
+            "source.c++ comment.block",
+            "source.c++ & comment.block - string.quoted",
+            32,
+        ),
+        (
+            "source.c++ comment.block string.quoted",
+            "source.c++ & comment.block - string.quoted",
+            0,
+        ),
+        ("source.c", "source.c | source.c++ & comment.block", 4),
+        (
+            "source.c++ comment.block",
+            "source.c | source.c++ & comment.block",
+            32,
+        ),
+        ("source.c", "(source.c | source.c++) & comment.block", 0),
+        (
+            "source.c++ meta.class meta.block entity.name",
+            "(source.c++ | source.objc++) & (meta.class | meta.struct) & meta.block entity.name",
+            2304,
+        ),
+        (
+            "source.c++ meta.enum meta.block entity.name",
+            "(source.c++ | source.objc++) & (meta.class | meta.struct) & meta.block entity.name",
+            0,
+        ),
+        ("source.c++ comment.block", "source.c++", 4),
+        ("source.c++ comment.block", "comment.block", 32),
+        ("source.c++", "", 1),
+        ("source.c++", "- comment.block", 1),
+        ("source.c++", "source.c", 0),
+        ("source.c.embedded", "source.c", 4),
+        ("comment.line", "comm", 0),
+        ("comment.line.double-slash", "comment.line", 4),
+        (
+            "comment.line.double-slash",
+            "comment.line.double-slash.c",
+            0,
+        ),
+        (
+            "source.js meta.function string.quoted",
+            "source string",
+            130,
+        ),
+        (
+            "source.js meta.function string.quoted",
+            "source.js string.quoted",
+            260,
+        ),
+        ("source.js meta.function string.quoted", "string source", 0),
+        ("source.js meta.function string.quoted", "meta.function", 32),
+        (
+            "source.js meta.function string.quoted",
+            "source.js meta.function",
+            36,
+        ),
+        ("source.js string.quoted", "string - source", 0),
+        (
+            "source.js string.quoted comment.line",
+            "string - string comment",
+            0,
+        ),
+        ("source.js string.quoted", "string - string comment", 16),
+        (
+            "source.js comment.line string.quoted",
+            "string - comment",
+            0,
+        ),
+        (
+            "source.js string.quoted",
+            "string - comment - source.ts",
+            16,
+        ),
+        ("source.js string.quoted.double", "string", 16),
+        ("source.js string.quoted.double", "string.quoted", 32),
+        ("source.js string.quoted.double", "string.quoted.double", 48),
+        ("source.js string.quoted.double", "source string", 18),
+        ("source.js string.quoted.double", "source.js string", 20),
+        ("source.js string.quoted.double", "source", 2),
+        ("source.js string.quoted.double", "source.js", 4),
+        (
+            "source.js meta.function.js entity.name.function.js",
+            "entity",
+            128,
+        ),
+        (
+            "source.js meta.function.js entity.name.function.js",
+            "meta.function.js",
+            48,
+        ),
+        (
+            "source.js meta.function.js entity.name.function.js",
+            "meta entity",
+            144,
+        ),
+        (
+            "source.js meta.function.js entity.name.function.js",
+            "source.js meta.function.js",
+            52,
+        ),
+        (
+            "source.js meta.function.js entity.name.function.js",
+            "meta.function.js entity.name",
+            304,
+        ),
+        (
+            "source.js meta.function.js entity.name.function.js",
+            "entity, meta.function.js",
+            128,
+        ),
+        (
+            "source.js meta.function.js entity.name.function.js",
+            "entity - comment",
+            128,
+        ),
+        (
+            "source.js meta.function.js entity.name.function.js",
+            "comment, entity.name",
+            256,
+        ),
+        ("source.js string.quoted", "  string  ", 16),
+        ("source.js string.quoted", "source.js   string", 20),
+    ];
+
+    #[test]
+    fn selectors_match_and_rank_as_sublime_text_does() {
+        use std::str::FromStr;
+        let ours: Vec<Option<MatchPower>> = SUBLIME_SCORES
+            .iter()
+            .map(|(scope, selector, _)| {
+                let stack = ScopeStack::from_str(scope).unwrap();
+                ScopeSelectors::from_str(selector)
+                    .unwrap()
+                    .does_match(stack.as_slice())
+            })
+            .collect();
+        for ((scope, selector, theirs), ours) in SUBLIME_SCORES.iter().zip(&ours) {
+            assert_eq!(
+                ours.is_some(),
+                *theirs > 0,
+                "{selector:?} on {scope:?}: {ours:?}"
+            );
+        }
+        for (i, (scope, a, a_theirs)) in SUBLIME_SCORES.iter().enumerate() {
+            for (j, (other_scope, b, b_theirs)) in SUBLIME_SCORES.iter().enumerate().skip(i + 1) {
+                let (Some(a_ours), Some(b_ours)) = (ours[i], ours[j]) else {
+                    continue;
+                };
+                if scope != other_scope {
+                    continue;
+                }
+                assert_eq!(
+                    a_ours.partial_cmp(&b_ours),
+                    Some(a_theirs.cmp(b_theirs)),
+                    "{a:?} against {b:?} on {scope:?}"
+                );
+            }
+        }
+    }
     #[test]
     fn selectors_work() {
         use std::str::FromStr;
