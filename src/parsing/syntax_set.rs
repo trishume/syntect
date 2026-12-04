@@ -114,7 +114,9 @@ impl Link {
     /// `syntaxes` is every syntax's name and scope, in index order.
     fn find(to: &LinkTo, with_escape: bool, syntaxes: &[(&str, Scope)]) -> Found {
         let last = |pred: &dyn Fn(&str, Scope) -> bool| {
-            syntaxes.iter().rposition(|&(name, scope)| pred(name, scope))
+            syntaxes
+                .iter()
+                .rposition(|&(name, scope)| pred(name, scope))
         };
         Found {
             matched: last(&|name, scope| match to {
@@ -169,35 +171,48 @@ fn each_reference_mut(context: &mut Context, mut f: impl FnMut(&mut ContextRefer
             Pattern::Include(reference) | Pattern::IncludeWithPrototype(reference) => f(reference),
             Pattern::Match(match_pat) => {
                 let references = match &mut match_pat.operation {
-                    MatchOperation::Push { ctx_refs, .. } | MatchOperation::Set { ctx_refs, .. } => {
-                        &mut ctx_refs[..]
-                    }
+                    MatchOperation::Push { ctx_refs, .. }
+                    | MatchOperation::Set { ctx_refs, .. } => &mut ctx_refs[..],
                     MatchOperation::Branch { alternatives, .. } => &mut alternatives[..],
                     MatchOperation::Embed { contexts, .. } => &mut contexts[..],
-                    MatchOperation::Pop(_) | MatchOperation::None | MatchOperation::Fail(_) => &mut [],
+                    MatchOperation::Pop(_) | MatchOperation::None | MatchOperation::Fail(_) => {
+                        &mut []
+                    }
                 };
-                references.iter_mut().chain(&mut match_pat.with_prototype).for_each(&mut f);
+                references
+                    .iter_mut()
+                    .chain(match_pat.with_prototype.as_deref_mut())
+                    .for_each(&mut f);
             }
         }
     }
 }
 
 /// Every reference to a context the contexts make.
-fn each_reference<'a>(contexts: impl Iterator<Item = &'a Context>, mut f: impl FnMut(&'a ContextReference)) {
+fn each_reference<'a>(
+    contexts: impl Iterator<Item = &'a Context>,
+    mut f: impl FnMut(&'a ContextReference),
+) {
     for context in contexts {
         for pattern in &context.patterns {
             match pattern {
-                Pattern::Include(reference) | Pattern::IncludeWithPrototype(reference) => f(reference),
+                Pattern::Include(reference) | Pattern::IncludeWithPrototype(reference) => {
+                    f(reference)
+                }
                 Pattern::Match(match_pat) => {
                     let references = match &match_pat.operation {
-                        MatchOperation::Push { ctx_refs, .. } | MatchOperation::Set { ctx_refs, .. } => {
-                            &ctx_refs[..]
-                        }
+                        MatchOperation::Push { ctx_refs, .. }
+                        | MatchOperation::Set { ctx_refs, .. } => &ctx_refs[..],
                         MatchOperation::Branch { alternatives, .. } => &alternatives[..],
                         MatchOperation::Embed { contexts, .. } => &contexts[..],
-                        MatchOperation::Pop(_) | MatchOperation::None | MatchOperation::Fail(_) => &[],
+                        MatchOperation::Pop(_) | MatchOperation::None | MatchOperation::Fail(_) => {
+                            &[]
+                        }
                     };
-                    references.iter().chain(&match_pat.with_prototype).for_each(&mut f);
+                    references
+                        .iter()
+                        .chain(match_pat.with_prototype.as_deref())
+                        .for_each(&mut f);
                 }
             }
         }
@@ -276,7 +291,7 @@ pub(crate) struct LazyContexts {
     pub(crate) contexts: Vec<Context>,
     /// One entry per regex, in [`each_regex`] order: the pattern as written,
     /// or `None` where the pattern holds its own text. Empty once unpacked.
-    as_written: Vec<Option<String>>,
+    as_written: Vec<Option<Box<str>>>,
     /// The references to other syntaxes linking replaced, as they were
     /// written, so a merge can link them again. Empty once unpacked.
     written: Vec<(Site, ContextReference)>,
@@ -287,7 +302,7 @@ pub(crate) struct LazyContexts {
 /// Every regex the contexts hold, and the pattern each was written as where it
 /// is known: a rule's own and an `embed`'s escape, in the order packing and
 /// unpacking both rely on.
-fn each_regex(contexts: &mut [Context], mut f: impl FnMut(&mut Regex, &mut Option<String>)) {
+fn each_regex(contexts: &mut [Context], mut f: impl FnMut(&mut Regex, &mut Option<Box<str>>)) {
     for context in contexts {
         for pattern in &mut context.patterns {
             if let Pattern::Match(match_pat) = pattern {
@@ -849,7 +864,9 @@ impl SyntaxReference {
             context.prototype = None;
             each_reference_mut(context, |reference| {
                 if let ContextReference::Direct(id) = reference {
-                    if let (true, Some(Some(name))) = (id.syntax_index == index, names.get(id.context_index)) {
+                    if let (true, Some(Some(name))) =
+                        (id.syntax_index == index, names.get(id.context_index))
+                    {
                         *reference = ContextReference::Named(name.clone());
                     }
                 }
@@ -898,10 +915,13 @@ impl LazyContexts {
             .and_then(|context| context.patterns.get_mut(site.pattern))
             .ok_or_else(missing)?;
         let found = match (pattern, site.slot) {
-            (Pattern::Include(reference) | Pattern::IncludeWithPrototype(reference), Slot::Include) => {
-                Some(reference)
+            (
+                Pattern::Include(reference) | Pattern::IncludeWithPrototype(reference),
+                Slot::Include,
+            ) => Some(reference),
+            (Pattern::Match(match_pat), Slot::WithPrototype) => {
+                match_pat.with_prototype.as_deref_mut()
             }
-            (Pattern::Match(match_pat), Slot::WithPrototype) => match_pat.with_prototype.as_mut(),
             (Pattern::Match(match_pat), Slot::Op(index)) => match &mut match_pat.operation {
                 MatchOperation::Push { ctx_refs, .. } | MatchOperation::Set { ctx_refs, .. } => {
                     ctx_refs.get_mut(index)
@@ -1085,7 +1105,11 @@ impl SyntaxSetBuilder {
         let open = Self::to_open(&built, &syntax_definitions, &path_syntaxes);
         let mut before: Vec<Option<Before>> = Vec::with_capacity(syntax_definitions.len());
         for ((index, syntax), open) in built.into_iter().enumerate().zip(open) {
-            let unpacked = if open { syntax.definition(index).ok() } else { None };
+            let unpacked = if open {
+                syntax.definition(index).ok()
+            } else {
+                None
+            };
             before.push(Some(match unpacked {
                 Some((definition, plain)) => {
                     syntax_definitions[index] = definition;
@@ -1362,18 +1386,25 @@ impl SyntaxSetBuilder {
         }
         #[cfg(not(feature = "yaml-load"))]
         let _ = path_syntaxes;
-        each_reference(added.iter().flat_map(|definition| definition.contexts.values()), |reference| {
-            if let Some((to, with_escape)) = Link::of(reference) {
-                reads.extend(Link::targets(Link::find(&to, with_escape, &names)));
-            }
-        });
+        each_reference(
+            added
+                .iter()
+                .flat_map(|definition| definition.contexts.values()),
+            |reference| {
+                if let Some((to, with_escape)) = Link::of(reference) {
+                    reads.extend(Link::targets(Link::find(&to, with_escape, &names)));
+                }
+            },
+        );
         while let Some(index) = reads.pop() {
             let Some(syntax) = built.get(index) else {
                 continue;
             };
             open[index] = true;
             for link in &syntax.links {
-                reads.extend(Link::targets(now(link)).filter(|&target| open.get(target) == Some(&false)));
+                reads.extend(
+                    Link::targets(now(link)).filter(|&target| open.get(target) == Some(&false)),
+                );
             }
         }
         open
@@ -2001,12 +2032,7 @@ impl SyntaxSetBuilder {
         }
     }
 
-    fn link_context(
-        context: &mut Context,
-        at: usize,
-        linking: &Linking<'_>,
-        linked: &mut Linked,
-    ) {
+    fn link_context(context: &mut Context, at: usize, linking: &Linking<'_>, linked: &mut Linked) {
         for (index, pattern) in context.patterns.iter_mut().enumerate() {
             match *pattern {
                 Pattern::Match(ref mut match_pat) => {
@@ -2283,7 +2309,10 @@ contexts:
             .unwrap()
             .variables()
             .unwrap();
-        assert_eq!(variables.get("pair").map(String::as_str), Some("{{word}}={{word}}"));
+        assert_eq!(
+            variables.get("pair").map(String::as_str),
+            Some("{{word}}={{word}}")
+        );
         assert_eq!(variables.len(), 2);
     }
 
@@ -2347,8 +2376,11 @@ contexts:
 
         // And a merge that changes nothing unpacks nothing.
         let builder = merged.into_builder();
-        let definitions: Vec<SyntaxDefinition> =
-            builder.built.iter().map(SyntaxReference::placeholder).collect();
+        let definitions: Vec<SyntaxDefinition> = builder
+            .built
+            .iter()
+            .map(SyntaxReference::placeholder)
+            .collect();
         let open = SyntaxSetBuilder::to_open(&builder.built, &definitions, &[]);
         assert!(open.iter().all(|&open| !open), "{open:?}");
     }
@@ -2370,7 +2402,10 @@ contexts:
         ));
         let merged = builder.build();
         let scopes = scopes_of(&merged, "Host", "<g>\n");
-        assert!(scopes.contains("g.second") && !scopes.contains("g.guest"), "{scopes}");
+        assert!(
+            scopes.contains("g.second") && !scopes.contains("g.guest"),
+            "{scopes}"
+        );
     }
 
     /// A syntax added that extends one already in the set inherits contexts
@@ -2392,7 +2427,10 @@ contexts:
         ));
         let merged = builder.build();
         let scopes = scopes_of(&merged, "Child", "a\n");
-        assert!(scopes.contains("a.child") && !scopes.contains("a.base"), "{scopes}");
+        assert!(
+            scopes.contains("a.child") && !scopes.contains("a.base"),
+            "{scopes}"
+        );
         assert!(scopes_of(&merged, "Base", "a\n").contains("a.base"));
     }
 
@@ -4901,4 +4939,3 @@ contexts:
         assert_eq!(set.forget_all_contexts(), 0);
     }
 }
-

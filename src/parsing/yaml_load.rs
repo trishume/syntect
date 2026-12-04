@@ -523,7 +523,7 @@ impl SyntaxDefinition {
             escape_regex: Regex::new(escape_regex_str),
             has_captures: escape_has_captures,
             escape_captures,
-            raw_escape_regex_str: Some(escape_raw.to_owned()),
+            raw_escape_regex_str: Some(escape_raw.into()),
         };
 
         // Build the wrapper context for embed_scope (meta_content_scope)

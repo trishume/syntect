@@ -317,7 +317,7 @@ struct BranchPoint {
     stack_depth: usize,
     non_consuming_push_at_snapshot: (usize, usize, usize),
     first_line_snapshot: bool,
-    with_prototype: Option<ContextReference>,
+    with_prototype: Option<Box<ContextReference>>,
     /// `pending_lines.len()` at snapshot time, for cross-line replay truncation.
     pending_lines_snapshot_len: usize,
     escape_stack_snapshot: Vec<EscapeEntry>,
@@ -2162,7 +2162,7 @@ impl ParseState {
                 pat.scope.clone(),
                 pat.captures.clone(),
                 synthetic_op,
-                pat.with_prototype.clone(),
+                pat.with_prototype.as_deref().cloned(),
             );
             self.perform_op(line, &reg_match.regions, &synthetic_pat, syntax_set)
         } else {
