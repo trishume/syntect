@@ -14,7 +14,11 @@
 //! `bat`'s `tests/syntax-tests/source/` is laid out.
 //!
 //! `--lines` adds a digest per line under each file, to find where two runs
-//! part. `make engines` runs it twice and diffs the two.
+//! part. `--cold` parses every file a second time and says what the first
+//! parse cost beyond the second: compiling the regexes the file reached,
+//! working out their prefilters and loading its syntax's contexts — what
+//! somebody pays to see a language's first colours. The slowest files listed
+//! are then the costliest to open. `make engines` runs it twice and diffs the two.
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -33,8 +37,11 @@ struct Totals {
     files: usize,
     lines: usize,
     parsing: Duration,
-    /// Every file's parse time, so the slowest can be named.
+    /// Every file's parse time — or under `--cold`, what its first parse cost
+    /// beyond its second — so the slowest can be named.
     times: Vec<(Duration, PathBuf)>,
+    /// The second parses' time, under `--cold`.
+    again: Option<Duration>,
 }
 
 /// How many of the slowest files stderr names.
@@ -62,6 +69,11 @@ fn main() {
         "DIR",
     );
     opts.optflag("", "lines", "print a digest of every line's operations too");
+    opts.optflag(
+        "",
+        "cold",
+        "parse each file twice, and say what the first parse cost beyond the second",
+    );
     let matches = match opts.parse(&args[1..]) {
         Ok(matches) => matches,
         Err(error) => {
@@ -96,6 +108,7 @@ fn main() {
         lines: 0,
         parsing: Duration::ZERO,
         times: Vec::new(),
+        again: matches.opt_present("cold").then_some(Duration::ZERO),
     };
     let header = Regex::new(r#"SYNTAX TEST[^"]*"([^"]+)""#).expect("the header pattern compiles");
     for folder in matches.opt_strs("tests") {
@@ -147,6 +160,13 @@ fn main() {
         totals.parsing.as_secs_f64(),
         peak_memory().unwrap_or_else(|| "not reported on this platform".to_owned()),
     );
+    if let Some(again) = totals.again {
+        eprintln!(
+            "{ENGINE}: parsed again in {:.2} s, so first use cost {:.2} s",
+            again.as_secs_f64(),
+            totals.parsing.saturating_sub(again).as_secs_f64()
+        );
+    }
     totals
         .times
         .sort_unstable_by_key(|(time, _)| std::cmp::Reverse(*time));
@@ -216,33 +236,29 @@ fn report(
         println!("unmatched\t{}", path.display());
         return;
     };
-    let mut state = ParseState::new(syntax);
-    let mut digest = FNV_OFFSET;
-    let mut lines = 0;
     let start = Instant::now();
-    let mut outcome = String::new();
-    let mut line_digests = Vec::new();
-    for line in text.split_inclusive('\n') {
-        lines += 1;
-        match state.parse_line(line, set) {
-            Ok(ops) => {
-                let ops = format!("{ops:?}");
-                digest = fnv1a(digest, ops.as_bytes());
-                if per_line {
-                    line_digests.push(fnv1a(FNV_OFFSET, ops.as_bytes()));
-                }
-            }
-            Err(error) => {
-                outcome = format!("\terror at line {lines}: {error}");
-                break;
-            }
-        }
-    }
+    let parsed = parse(set, syntax, text, per_line);
     let time = start.elapsed();
     totals.parsing += time;
-    totals.times.push((time, path.to_owned()));
+    let cost = match &mut totals.again {
+        Some(again) => {
+            let start = Instant::now();
+            parse(set, syntax, text, false);
+            let second = start.elapsed();
+            *again += second;
+            time.saturating_sub(second)
+        }
+        None => time,
+    };
+    totals.times.push((cost, path.to_owned()));
     totals.files += 1;
-    totals.lines += lines;
+    totals.lines += parsed.lines;
+    let Parsed {
+        lines,
+        digest,
+        outcome,
+        line_digests,
+    } = parsed;
     println!(
         "file\t{}\t{}\t{lines}\t{:016x}{outcome}",
         path.display(),
@@ -252,6 +268,41 @@ fn report(
     for (number, digest) in line_digests.iter().enumerate() {
         println!("line\t{}\t{digest:016x}", number + 1);
     }
+}
+
+struct Parsed {
+    lines: usize,
+    digest: u64,
+    /// Empty, or where the parse stopped and why.
+    outcome: String,
+    line_digests: Vec<u64>,
+}
+
+fn parse(set: &SyntaxSet, syntax: &SyntaxReference, text: &str, per_line: bool) -> Parsed {
+    let mut state = ParseState::new(syntax);
+    let mut parsed = Parsed {
+        lines: 0,
+        digest: FNV_OFFSET,
+        outcome: String::new(),
+        line_digests: Vec::new(),
+    };
+    for line in text.split_inclusive('\n') {
+        parsed.lines += 1;
+        match state.parse_line(line, set) {
+            Ok(ops) => {
+                let ops = format!("{ops:?}");
+                parsed.digest = fnv1a(parsed.digest, ops.as_bytes());
+                if per_line {
+                    parsed.line_digests.push(fnv1a(FNV_OFFSET, ops.as_bytes()));
+                }
+            }
+            Err(error) => {
+                parsed.outcome = format!("\terror at line {}: {error}", parsed.lines);
+                break;
+            }
+        }
+    }
+    parsed
 }
 
 /// FNV-1a, because `DefaultHasher` may change between Rust releases and the
