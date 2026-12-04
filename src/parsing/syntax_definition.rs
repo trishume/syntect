@@ -30,13 +30,35 @@ pub struct EscapeInfo {
 }
 
 /// An opaque ID for a [`Context`].
+///
+/// Two `u32`s rather than `usize`s: a set has nowhere near four billion
+/// syntaxes or contexts, and every context and stack level carries these.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub struct ContextId {
     /// Index into [`SyntaxSet::syntaxes`]
-    pub(crate) syntax_index: usize,
+    syntax_index: u32,
 
     /// Index into [`crate::parsing::LazyContexts::contexts`] for the [`Self::syntax_index`] syntax
-    pub(crate) context_index: usize,
+    context_index: u32,
+}
+
+impl ContextId {
+    pub(crate) fn new(syntax_index: usize, context_index: usize) -> ContextId {
+        let narrow =
+            |index: usize| u32::try_from(index).expect("a set holds fewer than 2^32 of these");
+        ContextId {
+            syntax_index: narrow(syntax_index),
+            context_index: narrow(context_index),
+        }
+    }
+
+    pub(crate) fn syntax_index(self) -> usize {
+        self.syntax_index as usize
+    }
+
+    pub(crate) fn context_index(self) -> usize {
+        self.context_index as usize
+    }
 }
 
 /// The main data structure representing a syntax definition loaded from a

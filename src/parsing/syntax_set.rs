@@ -617,11 +617,11 @@ impl SyntaxSet {
     pub(crate) fn get_context(&self, context_id: &ContextId) -> Result<&Context, ParsingError> {
         let syntax = &self
             .syntaxes
-            .get(context_id.syntax_index)
+            .get(context_id.syntax_index())
             .ok_or(ParsingError::MissingContext(*context_id))?;
         syntax
             .contexts()?
-            .get(context_id.context_index)
+            .get(context_id.context_index())
             .ok_or(ParsingError::MissingContext(*context_id))
     }
 
@@ -856,7 +856,7 @@ impl SyntaxReference {
         let mut lazy = LazyContexts::unpack_plain(&plain, true)?;
         let mut names = vec![None; lazy.contexts.len()];
         for (name, id) in &lazy.context_ids {
-            if let Some(slot) = names.get_mut(id.context_index) {
+            if let Some(slot) = names.get_mut(id.context_index()) {
                 *slot = Some(name.clone());
             }
         }
@@ -865,7 +865,7 @@ impl SyntaxReference {
             each_reference_mut(context, |reference| {
                 if let ContextReference::Direct(id) = reference {
                     if let (true, Some(Some(name))) =
-                        (id.syntax_index == index, names.get(id.context_index))
+                        (id.syntax_index() == index, names.get(id.context_index()))
                     {
                         *reference = ContextReference::Named(name.clone());
                     }
@@ -879,7 +879,7 @@ impl SyntaxReference {
         let contexts = lazy
             .context_ids
             .into_iter()
-            .filter_map(|(name, id)| Some((name, contexts.get_mut(id.context_index)?.take()?)))
+            .filter_map(|(name, id)| Some((name, contexts.get_mut(id.context_index())?.take()?)))
             .collect();
         let definition = SyntaxDefinition {
             contexts,
@@ -1170,13 +1170,7 @@ impl SyntaxSetBuilder {
             contexts.sort_unstable_by(|(name_a, _), (name_b, _)| name_a.cmp(name_b));
             for (name, context) in contexts {
                 let context_index = all_contexts[syntax_index].len();
-                context_ids.insert(
-                    name,
-                    ContextId {
-                        syntax_index,
-                        context_index,
-                    },
-                );
+                context_ids.insert(name, ContextId::new(syntax_index, context_index));
                 all_contexts[syntax_index].push(context);
             }
 
@@ -1224,10 +1218,7 @@ impl SyntaxSetBuilder {
 
             // In index order, so what linking records comes out the same on every build.
             for context_index in 0..all_contexts[syntax_index].len() {
-                let context_id = &ContextId {
-                    syntax_index,
-                    context_index,
-                };
+                let context_id = &ContextId::new(syntax_index, context_index);
                 let context = &mut all_contexts[syntax_index][context_index];
                 if let Some(prototype_id) = prototype {
                     if context.meta_include_prototype.unwrap_or(true)
@@ -1236,7 +1227,7 @@ impl SyntaxSetBuilder {
                         context.prototype = Some(*prototype_id);
                     }
                 }
-                Self::link_context(context, context_id.context_index, &linking, &mut linked);
+                Self::link_context(context, context_id.context_index(), &linking, &mut linked);
 
                 if context.uses_backrefs {
                     found_more_backref_includes = true;
@@ -1261,7 +1252,7 @@ impl SyntaxSetBuilder {
                 for context_index in 0..all_contexts[syntax_index].len() {
                     let context = &all_contexts[syntax_index][context_index];
                     if !context.uses_backrefs && context.patterns.iter().any(|pattern| {
-                        matches!(pattern, Pattern::Include(ContextReference::Direct(id)) | Pattern::IncludeWithPrototype(ContextReference::Direct(id)) if all_contexts[id.syntax_index][id.context_index].uses_backrefs)
+                        matches!(pattern, Pattern::Include(ContextReference::Direct(id)) | Pattern::IncludeWithPrototype(ContextReference::Direct(id)) if all_contexts[id.syntax_index()][id.context_index()].uses_backrefs)
                     }) {
                         let context = &mut all_contexts[syntax_index][context_index];
                         context.uses_backrefs = true;
@@ -1936,7 +1927,8 @@ impl SyntaxSetBuilder {
             return;
         }
 
-        for pattern in &all_contexts[context_id.syntax_index][context_id.context_index].patterns {
+        for pattern in &all_contexts[context_id.syntax_index()][context_id.context_index()].patterns
+        {
             match *pattern {
                 // Apparently inline blocks also don't include the prototype when within the prototype.
                 // This is really weird, but necessary to run the YAML syntax.

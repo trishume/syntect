@@ -424,7 +424,7 @@ fn mcs_replaced_by_embed_scope(
     if !replaces {
         return 0;
     }
-    let scope = syntax_set.syntaxes()[context_id.syntax_index].scope;
+    let scope = syntax_set.syntaxes()[context_id.syntax_index()].scope;
     usize::from(context.meta_content_scope.first() == Some(&scope))
 }
 
@@ -2721,7 +2721,7 @@ impl ParseState {
     /// Get the syntax version for the current parse state
     fn current_syntax_version(&self, syntax_set: &SyntaxSet) -> u32 {
         if let Some(level) = self.stack.last() {
-            let syntax_index = level.context.syntax_index;
+            let syntax_index = level.context.syntax_index();
             syntax_set
                 .syntaxes()
                 .get(syntax_index)
@@ -2820,7 +2820,7 @@ impl ParseState {
         let [file_level, first_main] = self.stack.as_slice() else {
             return Ok(&[]);
         };
-        let syntax = &syntax_set.syntaxes()[file_level.context.syntax_index];
+        let syntax = &syntax_set.syntaxes()[file_level.context.syntax_index()];
         if syntax.context_ids()?.get("__main") != Some(&first_main.context) {
             return Ok(&[]);
         }
