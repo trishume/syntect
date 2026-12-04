@@ -108,7 +108,7 @@ enum Prefilter {
 }
 
 impl Prefilter {
-    /// Could a match begin anywhere in this stretch of text?
+    /// Could a match lie anywhere in this text?
     ///
     /// Conservative in one direction only: `true` means "run the engine", and
     /// is always allowed to be wrong. `false` means no match is possible, and
@@ -120,14 +120,14 @@ impl Prefilter {
         }
     }
 
-    /// The literals every match of `pattern` must start with, or `None` when
-    /// there is no useful answer.
+    /// The literals every match of `pattern` must start with, or else end
+    /// with, or `None` when there is no useful answer.
     ///
     /// `None` is the safe result and the common one: a pattern `regex-syntax`
     /// will not parse — Oniguruma has lookaround, possessive quantifiers and
     /// `\h`, and Sublime's definitions use all three — is simply not filtered.
-    /// So is one whose prefixes include the empty string, which is every
-    /// pattern that can match nothing and every pattern starting with `^`.
+    /// So is one whose prefixes and suffixes both include the empty string,
+    /// which is every pattern that can match nothing.
     fn extract(pattern: &str) -> Option<Prefilter> {
         use regex_syntax::hir::literal::{ExtractKind, Extractor};
 
@@ -151,10 +151,16 @@ impl Prefilter {
             .or_else(|| parse(lookahead_head(pattern)?))
             .or_else(|| parse(lookaround_free_head(pattern)?))
             .or_else(|| parse(lookaround_free_head(lookahead_head(pattern)?)?))?;
-        let seq = Extractor::new().kind(ExtractKind::Prefix).extract(&hir);
+        // What every match ends with is in the rest of the line as surely as
+        // what it starts with, and is the answer for `\s*::` or `\w+\s*<`.
+        Self::of(Extractor::new().kind(ExtractKind::Prefix).extract(&hir))
+            .or_else(|| Self::of(Extractor::new().kind(ExtractKind::Suffix).extract(&hir)))
+    }
+
+    fn of(seq: regex_syntax::hir::literal::Seq) -> Option<Prefilter> {
         let literals = seq.literals()?;
-        // An empty literal is a prefix of everything and rules nothing out;
-        // one that is long enough to be worth searching for is the point.
+        // An empty literal is in everything and rules nothing out; one that
+        // is long enough to be worth searching for is the point.
         if literals.is_empty() || seq.min_literal_len().unwrap_or(0) == 0 {
             return None;
         }
@@ -379,7 +385,9 @@ impl Regex {
         // it holds for the not-empty variant too — that one is this pattern
         // with zero-width matches ruled out, which can only ever match less.
         if let Some(prefilter) = self.prefilter() {
-            let haystack = &text.as_bytes()[begin.min(end)..end.min(text.len())];
+            // To the end of the text and not of the range: a match starting
+            // inside the range may end, and hold its suffix, beyond it.
+            let haystack = &text.as_bytes()[begin.min(text.len())..];
             if !prefilter.maybe(haystack) {
                 // The whole safety argument for the prefilter, checked rather
                 // than argued, on every debug build and every test run: what

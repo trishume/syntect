@@ -1916,6 +1916,7 @@ contexts:
             r"//",                    // punctuation
             r"\bmatch\s+",            // a literal and then a class
             r"</script>",             // what ends an embed
+            r"\w+\s*::",              // what it ends with, when it starts with no literal
         ] {
             assert!(filtered(pattern), "no prefilter for {pattern}");
         }
