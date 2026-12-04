@@ -105,6 +105,8 @@ enum Prefilter {
     One(memchr::memmem::Finder<'static>),
     /// An alternation of them — `(?:pub|fn|let)` — searched together.
     Any(Box<aho_corasick::AhoCorasick>),
+    /// The same with SIMD, where the CPU and the literals allow it.
+    Packed(Box<aho_corasick::packed::Searcher>),
 }
 
 impl Prefilter {
@@ -117,6 +119,7 @@ impl Prefilter {
         match self {
             Prefilter::One(finder) => finder.find(haystack).is_some(),
             Prefilter::Any(set) => set.is_match(haystack),
+            Prefilter::Packed(set) => set.find(haystack).is_some(),
         }
     }
 
@@ -192,6 +195,10 @@ impl Prefilter {
             return Some(Prefilter::One(
                 memchr::memmem::Finder::new(&owned).into_owned(),
             ));
+        }
+        let mut packed = aho_corasick::packed::Config::new().builder();
+        if let Some(set) = packed.extend(literals.iter().map(|l| l.as_bytes())).build() {
+            return Some(Prefilter::Packed(Box::new(set)));
         }
         let set = aho_corasick::AhoCorasick::new(literals.iter().map(|l| l.as_bytes())).ok()?;
         Some(Prefilter::Any(Box::new(set)))
