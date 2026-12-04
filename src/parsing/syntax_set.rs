@@ -3,7 +3,10 @@ use super::syntax_definition::*;
 use super::ParsingError;
 
 #[cfg(feature = "metadata")]
-use super::metadata::{LoadMetadata, Metadata, RawMetadataEntry};
+use super::metadata::{LoadMetadata, Metadata};
+// Read from `.tmPreferences` beside the definitions, which only a folder load does.
+#[cfg(all(feature = "metadata", feature = "yaml-load"))]
+use super::metadata::RawMetadataEntry;
 
 #[cfg(feature = "yaml-load")]
 use super::super::LoadingError;
@@ -12,7 +15,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::mem;
-use std::ops::DerefMut;
 use std::path::Path;
 
 use super::regex::Regex;
@@ -582,7 +584,7 @@ impl SyntaxSet {
                     _ => {
                         unlinked_contexts.insert(format!(
                             "Syntax '{}' with scope '{}' has unresolved context reference {:?}",
-                            name, scope, &context_ref
+                            name, scope, context_ref
                         ));
                     }
                 }
@@ -1136,7 +1138,7 @@ impl SyntaxSetBuilder {
 
                 // Child variables override merged parent variables: nothing is
                 // nearer than declared here.
-                let child_variables: HashMap<String, String> = child.variables.drain().collect();
+                let child_variables = std::mem::take(&mut child.variables);
                 for (k, v) in child_variables {
                     merged_variables.insert(k, (0, v));
                 }
@@ -1260,7 +1262,7 @@ impl SyntaxSetBuilder {
                     SyntaxDefinition::add_initial_contexts(
                         &mut child.contexts,
                         &mut crate::parsing::yaml_load::ParserState {
-                            scope_repo: scope_repo.deref_mut(),
+                            scope_repo: &mut scope_repo,
                             variables: child.variables.clone(),
                             variable_regex: Regex::new(r"\{\{([A-Za-z0-9_]+)\}\}".into()),
                             backref_regex: Regex::new(r"\\\d".into()),
@@ -1356,7 +1358,7 @@ impl SyntaxSetBuilder {
                     SyntaxDefinition::add_initial_contexts(
                         &mut syntax.contexts,
                         &mut crate::parsing::yaml_load::ParserState {
-                            scope_repo: scope_repo.deref_mut(),
+                            scope_repo: &mut scope_repo,
                             variables: syntax.variables.clone(),
                             variable_regex: Regex::new(r"\{\{([A-Za-z0-9_]+)\}\}".into()),
                             backref_regex: Regex::new(r"\\\d".into()),

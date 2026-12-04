@@ -124,4 +124,4 @@ jobs:
     # Ensure that `cargo check` works across many different feature sets
     - name: Check feature powerset
       run: |
-        cargo hack --feature-powerset --depth=2 --features=regex-fancy --exclude-features=regex-onig check
+        cargo hack --feature-powerset --depth=2 --features=regex-fancy --exclude-features=regex-onig,default,default-onig check

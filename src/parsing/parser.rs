@@ -48,6 +48,10 @@ pub enum ParsingError {
     CorruptLazyContexts(String),
 }
 
+/// Corrections to lines already handed back, each with the 1-based number of
+/// the line it is for: [`ParseLineOutput::replayed`].
+pub(crate) type Replayed = Vec<(usize, Vec<(usize, ScopeStackOp)>)>;
+
 /// Keeps the current parser state (the internal syntax interpreter stack) between lines of parsing.
 ///
 /// If you are parsing an entire file you create one of these at the start and use it
@@ -874,7 +878,7 @@ fn build_capture_ops(
             map.push(((cap_end, i32::MIN), ScopeStackOp::Pop(scopes.len())));
         }
     }
-    map.sort_by(|a, b| a.0.cmp(&b.0));
+    map.sort_by_key(|(at, _)| *at);
     map.into_iter().map(|((i, _), op)| (i, op)).collect()
 }
 
@@ -2637,7 +2641,7 @@ impl ParseState {
         req: &ReplayRequest,
         syntax_set: &SyntaxSet,
         budget: &mut TokenBudget<'_>,
-    ) -> Result<Vec<(usize, Vec<(usize, ScopeStackOp)>)>, ParsingError> {
+    ) -> Result<Replayed, ParsingError> {
         let lines: Vec<String> = self.pending_lines[req.from..].to_vec();
         let mut out = Vec::with_capacity(lines.len());
         for (i, line) in lines.iter().enumerate() {
@@ -3892,7 +3896,7 @@ impl ParseState {
                     map.push(((cap_end, i32::MIN), ScopeStackOp::Pop(scopes.len())));
                 }
             }
-            map.sort_by(|a, b| a.0.cmp(&b.0));
+            map.sort_by_key(|(at, _)| *at);
             for ((index, _), op) in map.into_iter() {
                 ops.push((index, op));
             }
@@ -3960,7 +3964,7 @@ mod tests {
         // which showed up here as a duplicate Push. That duplication
         // also broke assertions of the form `- source source` in the
         // Diff test fixtures; the initial-contexts fix removes it.
-        let test_ops1 = vec![
+        let test_ops1 = [
             (0, Push(Scope::new("source.ruby.rails").unwrap())),
             (0, Push(Scope::new("meta.namespace.ruby").unwrap())),
             (

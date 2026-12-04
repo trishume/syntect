@@ -44,7 +44,7 @@ struct Compiled {
     /// Shared with the key it is filed under in `interned`'s table.
     regex_str: Arc<str>,
     regex: OnceLock<regex_impl::Regex>,
-    prefilter: OnceLock<Option<Box<Prefilter>>>,
+    prefilter: OnceLock<Option<Prefilter>>,
     /// Lazily-compiled variant that won't match zero-length strings.
     /// Used for `MatchOperation::None` patterns, where a zero-width match
     /// would stall the parser at the same position.
@@ -101,8 +101,9 @@ fn interned(regex_str: String) -> Regex {
 /// this, and `regex-syntax` is already here to pre-test patterns.
 #[derive(Debug)]
 enum Prefilter {
-    /// One required prefix: the common case, and the cheapest.
-    One(memchr::memmem::Finder<'static>),
+    /// One required prefix: the common case, and the cheapest. Boxed like
+    /// `Any`'s set, so that a pattern without a prefilter holds two words.
+    One(Box<memchr::memmem::Finder<'static>>),
     /// An alternation of them — `(?:pub|fn|let)` — searched together.
     Any(Box<aho_corasick::AhoCorasick>),
 }
@@ -165,9 +166,9 @@ impl Prefilter {
         }
         if let [only] = literals {
             let owned: Vec<u8> = only.as_bytes().to_vec();
-            return Some(Prefilter::One(
+            return Some(Prefilter::One(Box::new(
                 memchr::memmem::Finder::new(&owned).into_owned(),
-            ));
+            )));
         }
         let set = aho_corasick::AhoCorasick::new(literals.iter().map(|l| l.as_bytes())).ok()?;
         Some(Prefilter::Any(Box::new(set)))
@@ -368,8 +369,8 @@ impl Regex {
     fn prefilter(&self) -> Option<&Prefilter> {
         self.inner
             .prefilter
-            .get_or_init(|| Prefilter::extract(&self.inner.regex_str).map(Box::new))
-            .as_deref()
+            .get_or_init(|| Prefilter::extract(&self.inner.regex_str))
+            .as_ref()
     }
 
     fn regex(&self) -> &regex_impl::Regex {

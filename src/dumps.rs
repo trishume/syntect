@@ -26,6 +26,7 @@ use flate2::Compression;
 use serde::de::DeserializeOwned;
 #[cfg(feature = "dump-create")]
 use serde::ser::Serialize;
+#[cfg(feature = "dump-create")]
 use std::fs::File;
 #[cfg(feature = "dump-load")]
 use std::io::BufRead;
@@ -338,7 +339,7 @@ mod tests {
             fn flush(&mut self) -> io::Result<()> {
                 self.flushes = self.flushes.saturating_add(1);
                 if self.flushes > 1 {
-                    Err(io::Error::new(io::ErrorKind::Other, "flush failed"))
+                    Err(io::Error::other("flush failed"))
                 } else {
                     Ok(())
                 }

@@ -290,7 +290,7 @@ impl<'a> Highlighter<'a> {
             }
         }
         // So that deeper matching selectors get checked first
-        single_selectors.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        single_selectors.sort_by_key(|(selector, _)| std::cmp::Reverse(selector.len()));
 
         Highlighter {
             theme,

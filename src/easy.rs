@@ -290,7 +290,8 @@ impl<'a> Iterator for ScopeRegionIterator<'a> {
     }
 }
 
-#[cfg(test)]
+// Every test here reads the default syntaxes.
+#[cfg(all(test, feature = "default-syntaxes"))]
 mod tests {
     use super::*;
     #[cfg(feature = "default-themes")]

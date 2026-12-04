@@ -57,8 +57,10 @@ dump-load = ["dep:flate2", "dep:serde-wincode"]
 # Dump creation using flate2
 dump-create = ["dep:flate2", "dep:serde-wincode"]
 
-regex-fancy = ["dep:fancy-regex"]
-regex-onig = ["dep:onig"]
+# An engine is what `parsing` searches with, so either one brings the parser:
+# without it no regex code is compiled, and the engine would be built for nothing.
+regex-fancy = ["dep:fancy-regex", "parsing"]
+regex-onig = ["dep:onig", "parsing"]
 
 parsing = ["dep:regex-syntax", "dep:memchr", "dep:aho-corasick", "dump-create", "dump-load"]
 

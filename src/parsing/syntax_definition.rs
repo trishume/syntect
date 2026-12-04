@@ -82,8 +82,10 @@ pub(crate) enum ContextMergeMode {
     #[default]
     Replace,
     /// Prepend child patterns before parent patterns.
+    #[cfg(feature = "yaml-load")]
     Prepend,
     /// Append child patterns after parent patterns.
+    #[cfg(feature = "yaml-load")]
     Append,
 }
 
@@ -495,6 +497,7 @@ impl MatchPattern {
         }
     }
 
+    #[cfg(feature = "yaml-load")]
     pub(crate) fn new_with_raw(
         has_captures: bool,
         regex_str: String,
