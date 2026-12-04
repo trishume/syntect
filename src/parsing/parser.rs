@@ -8486,6 +8486,43 @@ contexts:
     }
 
     #[test]
+    fn escape_search_is_not_reused_for_another_escape() {
+        // `<b>`'s escape is found ahead and never fires: `</a>` takes it off
+        // the stack. `<c>` then sits at the same escape_stack index.
+        let syntax = r#"
+name: EscapeReuse
+scope: source.escape-reuse
+contexts:
+  main:
+    - match: '<a>'
+      embed: inner
+      escape: '</a>'
+    - match: '\S'
+      scope: main.char
+  inner:
+    - match: '<b>'
+      embed: body
+      escape: '</b>'
+    - match: '<c>'
+      embed: body
+      escape: '</c>'
+      escape_captures:
+        0: keyword.stop-c
+    - match: '\S'
+      scope: inner.char
+  body:
+    - match: '\S'
+      scope: body.char
+"#;
+        let states = stack_states(parse("<a> <b> </a> <a> <c> x </c> </b>", syntax));
+        assert!(
+            states.iter().any(|s| s.contains("inner.char")),
+            "</c> should end <c> and leave </b> to `inner`, got: {:?}",
+            states
+        );
+    }
+
+    #[test]
     fn embed_escape_cross_line() {
         // Embed on line 1, content on line 2, escape on line 3.
         // Verifies that escape_stack persists across parse_line calls.

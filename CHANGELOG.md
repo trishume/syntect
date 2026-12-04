@@ -49,7 +49,8 @@
 - `fancy-regex` searches in seek mode [#714]
 - Add `ParseState::is_equivalent_to`, which tells whether two states will parse further input identically regardless of how many lines each has consumed [#731]
 - Keep the parser's per-line search cache, and the match regions in it, from one line to the next instead of allocating and freeing them on every line
-- Keep each `escape`'s search for the line like a pattern's, instead of searching it again from scratch at every token inside an `embed`
+- Search for an `embed`'s `escape` once per match instead of once per token, so lines inside embedded code parse faster [#735]
+- Keep the `escape` searches in the search cache, so their regions are reused rather than allocated on every search
 
 ### Dependencies
 
@@ -174,6 +175,7 @@
 [#729]: https://github.com/trishume/syntect/pull/729
 [#730]: https://github.com/trishume/syntect/pull/730
 [#731]: https://github.com/trishume/syntect/pull/731
+[#735]: https://github.com/trishume/syntect/pull/735
 
 ## [Version 5.2.0](https://github.com/trishume/syntect/compare/v5.1.0...v5.2.0) (2024-02-07)
 
