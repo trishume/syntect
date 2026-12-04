@@ -956,16 +956,21 @@ impl ParseState {
     /// Creates a state from a syntax definition, keeping its own reference-counted point to the
     /// main context of the syntax
     pub fn new(syntax: &SyntaxReference) -> ParseState {
-        let (stack, lazy_contexts_error) = match syntax.context_ids() {
-            Ok(ids) => {
+        let (stack, lazy_contexts_error) = match syntax.start_context() {
+            Ok(Some(start)) => {
                 let start_state = StateLevel {
                     mcs_skipped: 0,
-                    context: ids["__start"],
+                    context: start,
                     prototypes: Vec::new(),
                     captures: None,
                 };
                 (vec![start_state], None)
             }
+            // A definition built by hand may have no `__start`.
+            Ok(None) => (
+                Vec::new(),
+                Some(format!("{} has no __start context", syntax.name)),
+            ),
             // Deserialization failed. `parse_line` returns that error.
             // Indexing `__start` here is the panic this avoids.
             Err(err) => (Vec::new(), Some(err.to_string())),
@@ -2821,7 +2826,7 @@ impl ParseState {
             return Ok(&[]);
         };
         let syntax = &syntax_set.syntaxes()[file_level.context.syntax_index()];
-        if syntax.context_ids()?.get("__main") != Some(&first_main.context) {
+        if syntax.file_main_context()? != Some(first_main.context) {
             return Ok(&[]);
         }
         let scopes = &syntax_set

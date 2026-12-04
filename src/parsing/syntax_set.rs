@@ -286,8 +286,13 @@ pub(crate) struct LazyContexts {
     /// opened never pays for them (#482). Empty once unpacked.
     #[serde(serialize_with = "ordered_map")]
     pub(crate) variables: HashMap<String, String>,
-    #[serde(serialize_with = "ordered_map")]
-    pub(crate) context_ids: HashMap<String, ContextId>,
+    /// Each context's name, by index: read only to take the set apart again,
+    /// so empty once unpacked.
+    names: Vec<String>,
+    /// The two contexts a parse asks for by name: where it starts, and the
+    /// `main` a file is in.
+    start: Option<ContextId>,
+    file_main: Option<ContextId>,
     pub(crate) contexts: Vec<Context>,
     /// One entry per regex, in [`each_regex`] order: the pattern as written,
     /// or `None` where the pattern holds its own text. Empty once unpacked.
@@ -755,8 +760,27 @@ impl SyntaxReference {
         Ok(packed.variables)
     }
 
-    pub(crate) fn context_ids(&self) -> Result<&HashMap<String, ContextId>, ParsingError> {
-        Ok(&self.lazy_contexts()?.context_ids)
+    /// The context a parse with this syntax starts in.
+    pub(crate) fn start_context(&self) -> Result<Option<ContextId>, ParsingError> {
+        Ok(self.lazy_contexts()?.start)
+    }
+
+    /// The `main` a file of this syntax is in, below the start.
+    pub(crate) fn file_main_context(&self) -> Result<Option<ContextId>, ParsingError> {
+        Ok(self.lazy_contexts()?.file_main)
+    }
+
+    /// Every context by name, read from the packed contexts.
+    #[cfg(test)]
+    pub(crate) fn context_ids(&self) -> Result<HashMap<String, ContextId>, ParsingError> {
+        let lazy = LazyContexts::unpack(&self.serialized_lazy_contexts, true)?;
+        let syntax_index = lazy.start.map_or(0, ContextId::syntax_index);
+        Ok(lazy
+            .names
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| (name, ContextId::new(syntax_index, index)))
+            .collect())
     }
 
     fn contexts(&self) -> Result<&[Context], ParsingError> {
@@ -799,9 +823,19 @@ impl LazyContexts {
                 as_written.push(None);
             }
         });
+        let mut names = vec![String::new(); contexts.len()];
+        let (start, file_main) = (
+            context_ids.get("__start").copied(),
+            context_ids.get("__main").copied(),
+        );
+        for (name, id) in context_ids {
+            names[id.context_index()] = name;
+        }
         crate::dumps::plain_binary(&LazyContexts {
             variables,
-            context_ids,
+            names,
+            start,
+            file_main,
             contexts,
             as_written,
             written,
@@ -857,6 +891,7 @@ impl LazyContexts {
         });
         if !keep_written {
             lazy.variables = HashMap::new();
+            lazy.names = Vec::new();
         }
         match (failed, written.next()) {
             (Some(err), _) => Err(corrupt(err)),
@@ -876,17 +911,12 @@ impl SyntaxReference {
         let plain = crate::dumps::decompress(&self.serialized_lazy_contexts)
             .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))?;
         let mut lazy = LazyContexts::unpack_plain(&plain, true)?;
-        let mut names = vec![None; lazy.contexts.len()];
-        for (name, id) in &lazy.context_ids {
-            if let Some(slot) = names.get_mut(id.context_index()) {
-                *slot = Some(name.clone());
-            }
-        }
+        let names = std::mem::take(&mut lazy.names);
         for context in &mut lazy.contexts {
             context.prototype = None;
             each_reference_mut(context, |reference| {
                 if let ContextReference::Direct(id) = reference {
-                    if let (true, Some(Some(name))) =
+                    if let (true, Some(name)) =
                         (id.syntax_index() == index, names.get(id.context_index()))
                     {
                         *reference = ContextReference::Named(name.clone());
@@ -897,12 +927,12 @@ impl SyntaxReference {
         for (site, written) in std::mem::take(&mut lazy.written) {
             *lazy.site_mut(site)? = written;
         }
-        let mut contexts: Vec<Option<Context>> = lazy.contexts.into_iter().map(Some).collect();
-        let contexts = lazy
-            .context_ids
-            .into_iter()
-            .filter_map(|(name, id)| Some((name, contexts.get_mut(id.context_index())?.take()?)))
-            .collect();
+        if names.len() != lazy.contexts.len() {
+            return Err(ParsingError::CorruptLazyContexts(
+                "a name for each context".into(),
+            ));
+        }
+        let contexts = names.into_iter().zip(lazy.contexts).collect();
         let definition = SyntaxDefinition {
             contexts,
             variables: lazy.variables,
@@ -3009,7 +3039,7 @@ contexts:
                 // Skip special contexts
                 continue;
             }
-            let context = syntax_set.get_context(id).expect("#[cfg(test)]");
+            let context = syntax_set.get_context(&id).expect("#[cfg(test)]");
             if expected.contains(&name.as_str()) {
                 assert!(
                     context.prototype.is_some(),
