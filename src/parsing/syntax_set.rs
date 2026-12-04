@@ -173,6 +173,11 @@ pub struct SyntaxSetBuilder {
     /// `add_from_folder` call. Used by `resolve_extends` to re-resolve
     /// regexes with the correct newline mode after merging parent variables.
     lines_include_newline: bool,
+    /// What `into_builder` took apart, by position in `syntaxes`: a syntax
+    /// that builds to the same bytes keeps the compressed ones it had, since
+    /// compressing every syntax again was most of merging a folder into a
+    /// built set (#562).
+    packed: Vec<Option<Packed>>,
     #[cfg(feature = "metadata")]
     raw_metadata: LoadMetadata,
 
@@ -181,6 +186,13 @@ pub struct SyntaxSetBuilder {
     /// merging it with newly loaded metadata.
     #[cfg(feature = "metadata")]
     existing_metadata: Option<Metadata>,
+}
+
+/// One syntax's contexts as a built set holds them, and before compression.
+#[derive(Clone)]
+struct Packed {
+    plain: Vec<u8>,
+    compressed: Vec<u8>,
 }
 
 #[cfg(feature = "yaml-load")]
@@ -438,12 +450,18 @@ impl SyntaxSet {
         let mut context_map = HashMap::new();
         let mut all_context_ids = Vec::with_capacity(syntaxes.len());
         let mut all_variables = Vec::with_capacity(syntaxes.len());
+        let mut all_plain = Vec::with_capacity(syntaxes.len());
         for (syntax_index, syntax) in syntaxes.iter().enumerate() {
-            let Ok(lazy) = LazyContexts::unpack(&syntax.serialized_lazy_contexts, true) else {
+            let unpacked = crate::dumps::decompress(&syntax.serialized_lazy_contexts)
+                .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))
+                .and_then(|plain| Ok((LazyContexts::unpack_plain(&plain, true)?, plain)));
+            let Ok((lazy, plain)) = unpacked else {
                 all_context_ids.push(HashMap::new());
                 all_variables.push(HashMap::new());
+                all_plain.push(None);
                 continue;
             };
+            all_plain.push(Some(plain));
             all_variables.push(lazy.variables);
             for (context_index, context) in lazy.contexts.into_iter().enumerate() {
                 context_map.insert(
@@ -458,9 +476,13 @@ impl SyntaxSet {
         }
 
         let mut builder_syntaxes = Vec::with_capacity(syntaxes.len());
+        let mut packed = Vec::with_capacity(syntaxes.len());
 
-        for ((syntax, context_ids), variables) in
-            syntaxes.into_iter().zip(all_context_ids).zip(all_variables)
+        for (((syntax, context_ids), variables), plain) in syntaxes
+            .into_iter()
+            .zip(all_context_ids)
+            .zip(all_variables)
+            .zip(all_plain)
         {
             let SyntaxReference {
                 name,
@@ -469,8 +491,13 @@ impl SyntaxSet {
                 first_line_match,
                 hidden,
                 version,
+                serialized_lazy_contexts,
                 ..
             } = syntax;
+            packed.push(plain.map(|plain| Packed {
+                plain,
+                compressed: serialized_lazy_contexts,
+            }));
 
             let mut builder_contexts = HashMap::with_capacity(context_ids.len());
             for (name, context_id) in context_ids {
@@ -498,6 +525,7 @@ impl SyntaxSet {
             path_syntaxes,
             warnings: Vec::new(),
             lines_include_newline: false,
+            packed,
             #[cfg(feature = "metadata")]
             existing_metadata: Some(metadata),
             #[cfg(feature = "metadata")]
@@ -659,9 +687,9 @@ impl SyntaxReference {
 }
 
 impl LazyContexts {
-    /// Packs `contexts`, each pattern as it was written where making it again
-    /// from that gives back exactly the pattern it is — which is checked here,
-    /// pattern by pattern, rather than assumed.
+    /// Packs `contexts`, uncompressed, each pattern as it was written where
+    /// making it again from that gives back exactly the pattern it is — which
+    /// is checked here, pattern by pattern, rather than assumed.
     fn pack(
         context_ids: HashMap<String, ContextId>,
         mut contexts: Vec<Context>,
@@ -680,7 +708,7 @@ impl LazyContexts {
                 as_written.push(None);
             }
         });
-        crate::dumps::dump_binary(&LazyContexts {
+        crate::dumps::plain_binary(&LazyContexts {
             variables,
             context_ids,
             contexts,
@@ -692,13 +720,17 @@ impl LazyContexts {
     /// Unpacks what [`pack`](Self::pack) made, with the syntax's `variables`.
     /// `keep_written` leaves each pattern knowing how it was written, which
     /// only a set being taken apart to build another needs.
-    fn unpack(
-        data: &[u8],
-        keep_written: bool,
-    ) -> Result<LazyContexts, ParsingError> {
+    fn unpack(data: &[u8], keep_written: bool) -> Result<LazyContexts, ParsingError> {
+        let plain = crate::dumps::decompress(data)
+            .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))?;
+        Self::unpack_plain(&plain, keep_written)
+    }
+
+    /// The same, from the bytes before compression.
+    fn unpack_plain(plain: &[u8], keep_written: bool) -> Result<LazyContexts, ParsingError> {
         let corrupt = |err: String| ParsingError::CorruptLazyContexts(err);
         let mut lazy: LazyContexts =
-            crate::dumps::from_reader(data).map_err(|err| corrupt(err.to_string()))?;
+            crate::dumps::from_uncompressed_data(plain).map_err(|err| corrupt(err.to_string()))?;
         let as_written = std::mem::take(&mut lazy.as_written);
         let mut written = as_written.into_iter();
         let mut failed = None;
@@ -851,6 +883,7 @@ impl SyntaxSetBuilder {
             path_syntaxes,
             mut warnings,
             lines_include_newline,
+            packed,
         } = self;
         #[cfg(feature = "metadata")]
         let SyntaxSetBuilder {
@@ -858,6 +891,7 @@ impl SyntaxSetBuilder {
             path_syntaxes,
             mut warnings,
             lines_include_newline,
+            packed,
             raw_metadata,
             existing_metadata,
         } = self;
@@ -1001,13 +1035,18 @@ impl SyntaxSetBuilder {
         //  * the algorithms above
         //  * the borrow checker
         // makes it necessary to set these up as the last step.
+        let mut packed = packed.into_iter();
         for (syntax, variables) in syntaxes.iter_mut().zip(syntax_variables) {
-            syntax.serialized_lazy_contexts = LazyContexts::pack(
+            let plain = LazyContexts::pack(
                 all_context_ids.remove(0),
                 all_contexts.remove(0),
                 variables,
                 lines_include_newline,
             );
+            syntax.serialized_lazy_contexts = match packed.next().flatten() {
+                Some(before) if before.plain == plain => before.compressed,
+                _ => crate::dumps::compress(&plain),
+            };
         }
 
         SyntaxSet {
@@ -1895,6 +1934,47 @@ contexts:
             .unwrap();
         assert_eq!(variables.get("pair").map(String::as_str), Some("{{word}}={{word}}"));
         assert_eq!(variables.len(), 2);
+    }
+
+    /// Merging into a built set compresses again only the syntaxes the merge
+    /// changed: here the one whose include now finds the syntax that was added.
+    #[test]
+    fn a_merge_keeps_the_packed_bytes_of_what_it_did_not_change() {
+        let syntax = |yaml: &str| SyntaxDefinition::load_from_str(yaml, true, None).unwrap();
+        let mut builder = SyntaxSetBuilder::new();
+        builder.add(syntax(
+            "name: Plain Text\nscope: text.plain\ncontexts:\n  main: []\n",
+        ));
+        builder.add(syntax(
+            "name: Kept\nscope: source.kept\ncontexts:\n  main:\n    - match: 'k'\n      scope: k.kept\n",
+        ));
+        builder.add(syntax(
+            "name: Host\nscope: source.host\ncontexts:\n  main:\n    - include: scope:source.guest\n",
+        ));
+        let set = builder.build();
+        let before: Vec<Vec<u8>> = set
+            .syntaxes()
+            .iter()
+            .map(|s| s.serialized_lazy_contexts.clone())
+            .collect();
+
+        let mut builder = set.into_builder();
+        builder.add(syntax(
+            "name: Guest\nscope: source.guest\ncontexts:\n  main:\n    - match: 'g'\n      scope: g.guest\n",
+        ));
+        let merged = builder.build();
+        let after = |name: &str| &merged.find_syntax_by_name(name).unwrap().serialized_lazy_contexts;
+        assert_eq!(after("Plain Text"), &before[0]);
+        assert_eq!(after("Kept"), &before[1]);
+        assert_ne!(after("Host"), &before[2], "its include links to Guest now");
+
+        let host = merged.find_syntax_by_name("Host").unwrap();
+        let mut state = crate::parsing::ParseState::new(host);
+        let ops = state.parse_line("g\n", &merged).unwrap().ops;
+        assert!(
+            format!("{ops:?}").contains("g.guest"),
+            "the recompressed syntax reads back linked: {ops:?}"
+        );
     }
 
     #[test]
@@ -4402,3 +4482,4 @@ contexts:
         assert_eq!(set.forget_all_contexts(), 0);
     }
 }
+

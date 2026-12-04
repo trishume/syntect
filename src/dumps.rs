@@ -64,6 +64,42 @@ pub fn dump_binary<T: Serialize>(o: &T) -> Vec<u8> {
     v
 }
 
+/// The bytes [`dump_binary`] compresses, before it does.
+#[cfg(feature = "dump-create")]
+pub(crate) fn plain_binary<T: Serialize>(o: &T) -> Vec<u8> {
+    let mut v = Vec::new();
+    serialize_to_writer_impl(o, &mut v, false).expect("writing to a Vec cannot fail");
+    v
+}
+
+/// What [`dump_binary`] makes of the bytes [`plain_binary`] gave.
+#[cfg(feature = "dump-create")]
+pub(crate) fn compress(plain: &[u8]) -> Vec<u8> {
+    let mut compressed = Vec::new();
+    compress_to(plain, &mut compressed).expect("writing to a Vec cannot fail");
+    compressed
+}
+
+#[cfg(feature = "dump-create")]
+fn compress_to<W: Write>(plain: &[u8], output: W) -> Result<(), DumpError> {
+    let mut encoder = ZlibEncoder::new(output, Compression::best());
+    encoder.write_all(plain)?;
+    encoder.flush()?;
+    // `finish` writes the trailer with `write`, not `flush`. A
+    // `BufWriter` would otherwise drop that buffer and ignore an error.
+    let mut output = encoder.finish()?;
+    output.flush()?;
+    Ok(())
+}
+
+/// The bytes [`from_reader`] decompresses before it deserializes them.
+#[cfg(feature = "dump-load")]
+pub(crate) fn decompress(data: &[u8]) -> Result<Vec<u8>, DumpError> {
+    let mut plain = Vec::new();
+    std::io::Read::read_to_end(&mut ZlibDecoder::new(data), &mut plain)?;
+    Ok(plain)
+}
+
 /// Dumps an encodable object to a file at a given path, in the same format as [`dump_to_writer`]
 ///
 /// If a file already exists at that path it will be overwritten. The files created are encoded with
@@ -148,30 +184,21 @@ pub fn from_uncompressed_data<T: DeserializeOwned>(v: &[u8]) -> Result<T, DumpEr
 #[cfg(feature = "dump-create")]
 fn serialize_to_writer_impl<T: Serialize, W: Write>(
     to_dump: &T,
-    output: W,
+    mut output: W,
     use_compression: bool,
 ) -> Result<(), DumpError> {
     // `serde-wincode` writes what `bincode` 1.3 wrote, which is not
     // maintained (RUSTSEC-2025-0141, #694); dumps already on disk still load.
-    fn write<T: Serialize, W: Write>(to_dump: &T, mut output: W) -> Result<(), DumpError> {
-        let mut buf = Vec::new();
-        to_dump
-            .serialize(serde_wincode::Serializer::<_>::new(&mut buf))
-            .map_err(|e| DumpError::Serialize(Box::new(e)))?;
+    let mut buf = Vec::new();
+    to_dump
+        .serialize(serde_wincode::Serializer::<_>::new(&mut buf))
+        .map_err(|e| DumpError::Serialize(Box::new(e)))?;
+    if use_compression {
+        compress_to(&buf, output)
+    } else {
         output.write_all(&buf)?;
         output.flush()?;
         Ok(())
-    }
-    if use_compression {
-        let mut encoder = ZlibEncoder::new(output, Compression::best());
-        write(to_dump, &mut encoder)?;
-        // `finish` writes the trailer with `write`, not `flush`. A
-        // `BufWriter` would otherwise drop that buffer and ignore an error.
-        let mut output = encoder.finish()?;
-        output.flush()?;
-        Ok(())
-    } else {
-        write(to_dump, output)
     }
 }
 
