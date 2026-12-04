@@ -23,10 +23,6 @@ pub struct EscapeInfo {
     pub escape_regex: Regex,
     pub has_captures: bool,
     pub escape_captures: Option<CaptureMapping>,
-    /// Raw escape regex string as written in YAML, before variable resolution.
-    /// Stored to enable re-resolution when variables are merged via extends.
-    #[serde(skip)]
-    pub(crate) raw_escape_regex_str: Option<Box<str>>,
 }
 
 /// An opaque ID for a [`Context`].
@@ -217,10 +213,6 @@ pub struct MatchPattern {
     pub operation: MatchOperation,
     /// Boxed, since few rules have one and every rule would carry its size.
     pub with_prototype: Option<Box<ContextReference>>,
-    /// Raw regex string as written in YAML, before variable resolution and transforms.
-    /// Stored to enable re-resolution when variables are overridden via extends.
-    #[serde(skip)]
-    pub(crate) raw_regex_str: Option<Box<str>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -516,7 +508,6 @@ impl MatchPattern {
             captures,
             operation,
             with_prototype: with_prototype.map(Box::new),
-            raw_regex_str: None,
         }
     }
 
@@ -532,12 +523,11 @@ impl MatchPattern {
     ) -> MatchPattern {
         MatchPattern {
             has_captures,
-            regex: Regex::new(regex_str),
+            regex: Regex::with_written(regex_str, Some(raw_regex_str.into())),
             scope,
             captures,
             operation,
             with_prototype: with_prototype.map(Box::new),
-            raw_regex_str: Some(raw_regex_str.into()),
         }
     }
 
@@ -583,7 +573,6 @@ mod tests {
             captures: None,
             operation: MatchOperation::None,
             with_prototype: None,
-            raw_regex_str: None,
         };
         let r = Regex::new(r"(\\\[\]\(\))(b)(c)(d)(e)".into());
         let s = r"\[]()bcde";

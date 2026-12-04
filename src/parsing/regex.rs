@@ -43,6 +43,9 @@ pub struct Regex {
 struct Compiled {
     /// Shared with the key it is filed under in `interned`'s table.
     regex_str: Arc<str>,
+    /// The pattern before its variables were expanded, kept while a set is
+    /// built so `extends` can expand them again; never on an interned regex.
+    as_written: Option<Box<str>>,
     regex: OnceLock<regex_impl::Regex>,
     prefilter: OnceLock<Option<Box<Prefilter>>>,
     /// Lazily-compiled variant that won't match zero-length strings.
@@ -473,9 +476,15 @@ impl Regex {
     /// Note that the regex compilation happens on first use, which is why this method does not
     /// return a result.
     pub fn new(regex_str: String) -> Self {
+        Self::with_written(regex_str, None)
+    }
+
+    /// The same, remembering what the pattern was written as.
+    pub(crate) fn with_written(regex_str: String, as_written: Option<Box<str>>) -> Self {
         Self {
             inner: Arc::new(Compiled {
                 regex_str: regex_str.into(),
+                as_written,
                 regex: OnceLock::new(),
                 regex_not_empty: OnceLock::new(),
                 prefilter: OnceLock::new(),
@@ -497,6 +506,7 @@ impl Regex {
         Self {
             inner: Arc::new(Compiled {
                 regex_str: regex_str.into(),
+                as_written: None,
                 regex: OnceLock::new(),
                 regex_not_empty: OnceLock::new(),
                 prefilter,
@@ -512,6 +522,11 @@ impl Regex {
     /// Return the regex pattern.
     pub fn regex_str(&self) -> &str {
         &self.inner.regex_str
+    }
+
+    /// The pattern as written, before its variables were expanded, where it is known.
+    pub(crate) fn as_written(&self) -> Option<&str> {
+        self.inner.as_written.as_deref()
     }
 
     /// Check if the regex matches the given text.

@@ -307,13 +307,13 @@ pub(crate) struct LazyContexts {
 /// Every regex the contexts hold, and the pattern each was written as where it
 /// is known: a rule's own and an `embed`'s escape, in the order packing and
 /// unpacking both rely on.
-fn each_regex(contexts: &mut [Context], mut f: impl FnMut(&mut Regex, &mut Option<Box<str>>)) {
+fn each_regex(contexts: &mut [Context], mut f: impl FnMut(&mut Regex)) {
     for context in contexts {
         for pattern in &mut context.patterns {
             if let Pattern::Match(match_pat) = pattern {
-                f(&mut match_pat.regex, &mut match_pat.raw_regex_str);
+                f(&mut match_pat.regex);
                 if let MatchOperation::Embed { escape, .. } = &mut match_pat.operation {
-                    f(&mut escape.escape_regex, &mut escape.raw_escape_regex_str);
+                    f(&mut escape.escape_regex);
                 }
             }
         }
@@ -812,12 +812,13 @@ impl LazyContexts {
         lines_include_newline: bool,
     ) -> Vec<u8> {
         let mut as_written = Vec::new();
-        each_regex(&mut contexts, |regex, raw| {
-            let remade = raw.as_deref().and_then(|raw| {
+        each_regex(&mut contexts, |regex| {
+            let raw = regex.as_written();
+            let remade = raw.and_then(|raw| {
                 crate::parsing::rewrite::resolve(raw, &variables, lines_include_newline).ok()
             });
             if remade.as_deref() == Some(regex.regex_str()) {
-                as_written.push(raw.take());
+                as_written.push(raw.map(Box::from));
                 *regex = Regex::new(String::new());
             } else {
                 as_written.push(None);
@@ -866,27 +867,28 @@ impl LazyContexts {
         // A syntax writes many of its patterns more than once: each is made once.
         let mut made: HashMap<&str, Regex> = HashMap::new();
         let mut failed = None;
-        each_regex(&mut lazy.contexts, |regex, raw| {
+        each_regex(&mut lazy.contexts, |regex| {
             let Some(Some(as_written)) = written.next() else {
                 return;
             };
             if let Some(known) = made.get(&**as_written) {
                 *regex = known.clone();
-            } else {
-                match crate::parsing::rewrite::resolve(
-                    as_written,
-                    &lazy.variables,
-                    lazy.lines_include_newline,
-                ) {
-                    Ok(pattern) => {
-                        *regex = crate::parsing::regex::interned(pattern);
-                        made.insert(as_written, regex.clone());
-                    }
-                    Err(cycle) => failed = Some(format!("variable cycle through {}", cycle.0)),
-                }
+                return;
             }
-            if keep_written {
-                *raw = Some(as_written.clone());
+            match crate::parsing::rewrite::resolve(
+                as_written,
+                &lazy.variables,
+                lazy.lines_include_newline,
+            ) {
+                // Not shared: what it was written as goes with it.
+                Ok(pattern) if keep_written => {
+                    *regex = Regex::with_written(pattern, Some(as_written.clone()));
+                }
+                Ok(pattern) => {
+                    *regex = crate::parsing::regex::interned(pattern);
+                    made.insert(as_written, regex.clone());
+                }
+                Err(cycle) => failed = Some(format!("variable cycle through {}", cycle.0)),
             }
         });
         if !keep_written {
@@ -2290,7 +2292,7 @@ mod tests {
         let written = packed.as_written.iter().flatten().count();
         let mut contexts = syntax.contexts().unwrap().to_vec();
         let mut patterns = Vec::new();
-        each_regex(&mut contexts, |regex, _| {
+        each_regex(&mut contexts, |regex| {
             patterns.push(regex.regex_str().to_owned())
         });
         (patterns, written)
@@ -2490,7 +2492,10 @@ contexts:
         for context in syntax.contexts.values_mut() {
             for pattern in &mut context.patterns {
                 if let Pattern::Match(m) = pattern {
-                    m.raw_regex_str = Some("not what it became".into());
+                    m.regex = Regex::with_written(
+                        m.regex.regex_str().to_owned(),
+                        Some("not what it became".into()),
+                    );
                 }
             }
         }

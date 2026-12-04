@@ -520,10 +520,9 @@ impl SyntaxDefinition {
         };
 
         let escape_info = EscapeInfo {
-            escape_regex: Regex::new(escape_regex_str),
+            escape_regex: Regex::with_written(escape_regex_str, Some(escape_raw.into())),
             has_captures: escape_has_captures,
             escape_captures,
-            raw_escape_regex_str: Some(escape_raw.into()),
         };
 
         // Build the wrapper context for embed_scope (meta_content_scope)
@@ -811,21 +810,25 @@ pub(crate) fn re_resolve_all_regexes(
     for context in syntax.contexts.values_mut() {
         for pattern in &mut context.patterns {
             if let Pattern::Match(ref mut match_pat) = pattern {
-                if let Some(ref raw) = match_pat.raw_regex_str {
-                    let new_regex_str =
-                        re_resolve_regex(raw, &syntax.variables, lines_include_newline, validated)?;
-                    match_pat.regex = Regex::new(new_regex_str);
+                if let Some(raw) = match_pat.regex.as_written().map(Box::<str>::from) {
+                    let new_regex_str = re_resolve_regex(
+                        &raw,
+                        &syntax.variables,
+                        lines_include_newline,
+                        validated,
+                    )?;
+                    match_pat.regex = Regex::with_written(new_regex_str, Some(raw));
                 }
                 // Also re-resolve the escape regex for embed operations
                 if let MatchOperation::Embed { ref mut escape, .. } = match_pat.operation {
-                    if let Some(ref raw) = escape.raw_escape_regex_str {
+                    if let Some(raw) = escape.escape_regex.as_written().map(Box::<str>::from) {
                         let new_regex_str = re_resolve_regex(
-                            raw,
+                            &raw,
                             &syntax.variables,
                             lines_include_newline,
                             validated,
                         )?;
-                        escape.escape_regex = Regex::new(new_regex_str);
+                        escape.escape_regex = Regex::with_written(new_regex_str, Some(raw));
                     }
                 }
             }
@@ -1729,7 +1732,7 @@ mod tests {
         let main = &defn.contexts["main"];
         match &main.patterns[0] {
             Pattern::Match(mp) => {
-                assert_eq!(mp.raw_regex_str.as_deref(), Some("{{ident}}"));
+                assert_eq!(mp.regex().as_written(), Some("{{ident}}"));
                 assert_eq!(mp.regex().regex_str(), "[a-z]+");
             }
             _ => panic!("Expected Match pattern"),
