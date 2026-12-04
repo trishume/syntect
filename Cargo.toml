@@ -126,6 +126,10 @@ name = "synops"
 required-features = ["yaml-load"]
 
 [[example]]
+name = "synregex"
+required-features = ["parsing"]
+
+[[example]]
 name = "synstats"
 required-features = ["default-syntaxes", "yaml-load"]
 

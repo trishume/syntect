@@ -15,3 +15,8 @@
 	url = https://github.com/sharkdp/bat
 	shallow = true
 	update = none
+[submodule "testdata/tm-grammars"]
+	path = testdata/tm-grammars
+	url = https://github.com/shikijs/textmate-grammars-themes
+	shallow = true
+	update = none

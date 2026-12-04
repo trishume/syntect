@@ -2,6 +2,11 @@ SUBMODULES = testdata/Packages/.git
 # bat's curated third-party definitions and its sample files: fetched only for
 # the targets that read them, since `update = none` keeps it out of the above.
 BAT = testdata/bat/.git
+# Shiki's collection of TextMate grammars and a sample per language: their
+# regexes are Oniguruma's, as Sublime's are, and there are 35,000 of them.
+GRAMMARS = testdata/tm-grammars/.git
+GRAMMAR_CORPUS = --grammars testdata/tm-grammars/packages/tm-grammars/grammars \
+	--samples testdata/tm-grammars/samples
 CORPUS = --syntaxes testdata/Packages --syntaxes testdata/bat/assets/syntaxes/02_Extra \
 	--tests testdata/Packages --samples testdata/bat/tests/syntax-tests/source
 
@@ -15,11 +20,16 @@ info:
 	$(info syntest     | run syntax test summary)
 	$(info engines     | parse every corpus with both regex engines and diff them)
 	$(info update-known-engine-differences | record where the engines part)
+	$(info grammars    | every regex of the TextMate grammars, with both engines, diffed)
+	$(info update-known-grammar-differences | record where the engines part on them)
 	$(info bench-engines | run the benchmarks with both regex engines)
 
 
 $(SUBMODULES):
 	git submodule update --init --recursive
+
+$(GRAMMARS):
+	git submodule update --init --checkout testdata/tm-grammars
 
 $(BAT):
 	git submodule update --init --checkout testdata/bat
@@ -68,3 +78,19 @@ update-known-engine-differences: engine-differences
 bench-engines: $(SUBMODULES)
 	cargo bench
 	cargo bench --features default-fancy --no-default-features
+
+# The same for the regexes of the TextMate grammars, each searched over its
+# language's sample: what both engines find, compared.
+grammar-differences: $(GRAMMARS)
+	mkdir -p target
+	cargo run --release --example synregex -- $(GRAMMAR_CORPUS) > target/synregex-onig.txt
+	cargo run --features default-fancy --no-default-features --release --example synregex -- $(GRAMMAR_CORPUS) > target/synregex-fancy.txt
+	diff target/synregex-onig.txt target/synregex-fancy.txt > target/grammar-differences.txt || [ $$? -eq 1 ]
+
+grammars: grammar-differences
+	@echo Tip: Run make update-known-grammar-differences to update the known differences file.
+	diff -U 1000000 testdata/known_grammar_differences.txt target/grammar-differences.txt
+	@echo No new differences between the engines on the grammars!
+
+update-known-grammar-differences: grammar-differences
+	cp target/grammar-differences.txt testdata/known_grammar_differences.txt

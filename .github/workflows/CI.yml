@@ -108,6 +108,7 @@ jobs:
         make syntest
         make syntest-fancy
         make engines
+        make grammars
     - name: Docs
       run: |
         cargo doc
