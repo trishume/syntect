@@ -120,15 +120,15 @@ fn default_syntax_version() -> u32 {
 /// The lazy-loaded parts of a [`SyntaxReference`].
 ///
 /// Packed, a pattern is kept as it was written wherever that is enough to make
-/// it again — its variables are the syntax's own, in [`SyntaxReference::variables`]
-/// already — and the pattern itself holds an empty string until it is
-/// unpacked. A definition repeats its variables' text in pattern after
+/// it again — from the syntax's variables, which are packed beside it — and
+/// the pattern itself holds an empty string until it is unpacked. A definition repeats its variables' text in pattern after
 /// pattern, so this is about a tenth of a set's packed contexts (#541).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct LazyContexts {
-    // TODO: this changes the visiblity. Could expose a `.variables()` method that exposes the info
+    /// Packed with the patterns, which are their only reader: a syntax never
+    /// opened never pays for them (#482).
     #[serde(serialize_with = "ordered_map")]
-    pub variables: HashMap<String, String>,
+    pub(crate) variables: HashMap<String, String>,
     #[serde(serialize_with = "ordered_map")]
     pub(crate) context_ids: HashMap<String, ContextId>,
     pub(crate) contexts: Vec<Context>,
@@ -631,6 +631,12 @@ impl SyntaxSet {
 }
 
 impl SyntaxReference {
+    /// The syntax's `variables`, its parents' merged in. They are packed with
+    /// its contexts, so asking for them unpacks those.
+    pub fn variables(&self) -> Result<&HashMap<String, String>, ParsingError> {
+        Ok(&self.lazy_contexts()?.variables)
+    }
+
     pub(crate) fn context_ids(&self) -> Result<&HashMap<String, ContextId>, ParsingError> {
         Ok(&self.lazy_contexts()?.context_ids)
     }
@@ -995,7 +1001,7 @@ impl SyntaxSetBuilder {
         //  * the algorithms above
         //  * the borrow checker
         // makes it necessary to set these up as the last step.
-        for (syntax, variables) in syntaxes.iter_mut().zip(syntax_variables.into_iter()) {
+        for (syntax, variables) in syntaxes.iter_mut().zip(syntax_variables) {
             syntax.serialized_lazy_contexts = LazyContexts::pack(
                 all_context_ids.remove(0),
                 all_contexts.remove(0),
@@ -1880,6 +1886,15 @@ contexts:
         let rebuilt = builder.build();
         let again = packed_patterns(rebuilt.find_syntax_by_name("Packed").unwrap());
         assert_eq!(again, (patterns, written));
+
+        // The variables travel with the patterns, through the rebuild too.
+        let variables = rebuilt
+            .find_syntax_by_name("Packed")
+            .unwrap()
+            .variables()
+            .unwrap();
+        assert_eq!(variables.get("pair").map(String::as_str), Some("{{word}}={{word}}"));
+        assert_eq!(variables.len(), 2);
     }
 
     #[test]
