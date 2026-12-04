@@ -2046,7 +2046,9 @@ impl ParseState {
 
         // For Branch, we need to snapshot state before executing, then synthesize a Push.
         let is_branch = matches!(pat.operation, MatchOperation::Branch { .. });
-        let synthetic_op;
+        // Only a branch has one; every other rule runs its own operation, which is
+        // borrowed rather than cloned on every token it matches.
+        let mut synthetic_op = None;
 
         if is_branch {
             if let MatchOperation::Branch {
@@ -2111,7 +2113,7 @@ impl ParseState {
                 // `source meta.tail.branch keyword.trigger.branch` — the target's
                 // `meta_scope` alone. So the synthetic is a `Push` carrying the
                 // count, which is where the lookahead unwinding lives.
-                synthetic_op = if pop_count > 0 {
+                synthetic_op = Some(if pop_count > 0 {
                     MatchOperation::Push {
                         ctx_refs: vec![alternatives[0].clone()],
                         pop_count,
@@ -2121,36 +2123,27 @@ impl ParseState {
                         ctx_refs: vec![alternatives[0].clone()],
                         pop_count: 0,
                     }
-                };
+                });
             } else {
                 unreachable!()
             }
-        } else {
-            synthetic_op = pat.operation.clone();
         }
 
-        let op_to_use = if is_branch {
-            &synthetic_op
-        } else {
-            &pat.operation
-        };
+        let op_to_use = synthetic_op.as_ref().unwrap_or(&pat.operation);
 
         self.push_meta_ops(true, match_start, level_context, op_to_use, syntax_set, ops)?;
         for s in &pat.scope {
             ops.push((match_start, ScopeStackOp::Push(*s)));
         }
-        let capture_ops = pat
-            .captures
-            .as_ref()
-            .map(|m| build_capture_ops(m, &reg_match.regions, version))
-            .unwrap_or_default();
-        ops.extend(capture_ops.iter().cloned());
+        if let Some(captures) = &pat.captures {
+            ops.extend(build_capture_ops(captures, &reg_match.regions, version));
+        }
         if !pat.scope.is_empty() {
             ops.push((match_end, ScopeStackOp::Pop(pat.scope.len())));
         }
         self.push_meta_ops(false, match_end, level_context, op_to_use, syntax_set, ops)?;
 
-        if is_branch {
+        if let Some(synthetic_op) = synthetic_op {
             // Execute the synthetic Push through perform_op
             let synthetic_pat = MatchPattern::new(
                 pat.has_captures,
