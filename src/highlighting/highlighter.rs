@@ -289,8 +289,9 @@ impl<'a> Highlighter<'a> {
                 }
             }
         }
-        // So that deeper matching selectors get checked first
-        single_selectors.sort_by_key(|(selector, _)| std::cmp::Reverse(selector.len()));
+        // Filed by first atom, so a push reads only the selectors that can match it.
+        // Stable, and scores tie only between equal scopes, so the result is the same.
+        single_selectors.sort_by_key(|(selector, _)| selector.atom_at(0));
 
         Highlighter {
             theme,
@@ -313,11 +314,23 @@ impl<'a> Highlighter<'a> {
         let mut new_style = cur.clone();
 
         let last_scope = path[path.len() - 1];
-        for &(scope, ref modif) in self
-            .single_selectors
-            .iter()
-            .filter(|a| a.0.is_prefix_of(last_scope))
-        {
+        // The empty scope is a prefix of every scope, and files under atom 0.
+        let filed_under = |atom: u16| {
+            let from = self
+                .single_selectors
+                .partition_point(|a| a.0.atom_at(0) < atom);
+            let to = self
+                .single_selectors
+                .partition_point(|a| a.0.atom_at(0) <= atom);
+            &self.single_selectors[from..to]
+        };
+        let first = last_scope.atom_at(0);
+        let candidates = filed_under(0).iter().chain(if first == 0 {
+            [].iter()
+        } else {
+            filed_under(first).iter()
+        });
+        for &(scope, ref modif) in candidates.filter(|a| a.0.is_prefix_of(last_scope)) {
             let single_score = f64::from(scope.len())
                 * f64::from(ATOM_LEN_BITS * ((path.len() - 1) as u16)).exp2();
             new_style.apply(modif, MatchPower(single_score));
