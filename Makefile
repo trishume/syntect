@@ -21,6 +21,8 @@ info:
 	$(info engines     | parse every corpus with both regex engines and diff them)
 	$(info update-known-engine-differences | record where the engines part)
 	$(info grammars    | every regex of the TextMate grammars, with both engines, diffed)
+	$(info syntaxes-check | every syntax test and engine comparison above, on both engines)
+	$(info syntaxes-update | move the syntaxes to their upstreams' latest, then syntaxes-check)
 	$(info update-known-grammar-differences | record where the engines part on them)
 	$(info bench-engines | run the benchmarks with both regex engines)
 
@@ -94,3 +96,21 @@ grammars: grammar-differences
 
 update-known-grammar-differences: grammar-differences
 	cp target/grammar-differences.txt testdata/known_grammar_differences.txt
+
+# Everything that tests definitions, on both engines: Packages' own syntax
+# tests, the engines compared on Packages and bat, and on the TextMate grammars.
+# `-k` so that one failing does not hide what the others say.
+syntaxes-check:
+	$(MAKE) -k syntest syntest-fancy engines grammars
+
+# Each set of definitions moved to its upstream's latest commit, and checked.
+# Nothing is committed: what moved is in `git status`, and a new failure or a
+# new difference is the upstream's change to read before it is recorded with
+# the update-known-* targets. Packages is also what `make packs` builds the
+# bundled dumps from.
+syntaxes-update: $(SUBMODULES) $(BAT) $(GRAMMARS)
+	git submodule update --remote --checkout --depth 1 testdata/Packages testdata/bat testdata/tm-grammars
+	git -C testdata/bat submodule update --init --depth 1 -- assets/syntaxes/02_Extra
+	git submodule status testdata/Packages testdata/bat testdata/tm-grammars
+	$(MAKE) syntaxes-check
+	@echo Testdata moved: see git status. If Packages moved, make packs regenerates the bundled dumps from it.
