@@ -34,56 +34,84 @@ fn next_variable(text: &str, mut from: usize) -> Option<((usize, usize), (usize,
 
 /// The whole of it, for one pattern: `raw` as written, `variables` the syntax's
 /// own after `extends` has merged its parents'.
+#[cfg(feature = "yaml-load")]
 pub(crate) fn resolve(
     raw: &str,
     variables: &HashMap<String, String>,
     lines_include_newline: bool,
 ) -> Result<String, VariableCycle> {
-    let regex = expand_variables(
-        raw,
-        &|name| variables.get(name).map(String::as_str),
-        &mut Vec::new(),
-    )?;
+    Expanded::new(variables).resolve(raw, lines_include_newline)
+}
+
+/// A syntax's variables, each expanded once however many patterns name it.
+pub(crate) struct Expanded<'a> {
+    variables: &'a HashMap<String, String>,
+    done: HashMap<&'a str, String>,
+}
+
+impl<'a> Expanded<'a> {
+    pub(crate) fn new(variables: &'a HashMap<String, String>) -> Self {
+        Expanded {
+            variables,
+            done: HashMap::new(),
+        }
+    }
+
+    /// [`resolve`], for one pattern of the syntax.
+    pub(crate) fn resolve(
+        &mut self,
+        raw: &str,
+        lines_include_newline: bool,
+    ) -> Result<String, VariableCycle> {
+        let regex = self.expand(raw, &mut Vec::new())?;
+        Ok(finish(regex, lines_include_newline))
+    }
+
+    /// `raw` with each `{{name}}` replaced, and nothing else done to it.
+    #[cfg(feature = "yaml-load")]
+    pub(crate) fn expand_variables(&mut self, raw: &str) -> Result<String, VariableCycle> {
+        self.expand(raw, &mut Vec::new())
+    }
+
+    /// A name already being expanded is a cycle.
+    fn expand(&mut self, raw: &str, stack: &mut Vec<String>) -> Result<String, VariableCycle> {
+        let mut result = String::new();
+        let mut index = 0;
+        while let Some(((begin, end), (name_begin, name_end))) = next_variable(raw, index) {
+            result.push_str(&raw[index..begin]);
+            let var_name = &raw[name_begin..name_end];
+            if let Some(known) = self.done.get(var_name) {
+                result.push_str(known);
+            } else if let Some((name, value)) = self.variables.get_key_value(var_name) {
+                if stack.iter().any(|seen| seen == var_name) {
+                    return Err(VariableCycle(var_name.to_owned()));
+                }
+                stack.push(var_name.to_owned());
+                let expanded = self.expand(value, stack)?;
+                stack.pop();
+                result.push_str(&expanded);
+                self.done.insert(name, expanded);
+            }
+            index = end;
+        }
+        result.push_str(&raw[index..]);
+        Ok(result)
+    }
+}
+
+/// Everything [`resolve`] does after expanding the variables.
+fn finish(regex: String, lines_include_newline: bool) -> String {
     let regex = replace_posix_char_classes(regex);
     let regex = replace_octal_escapes(regex);
     let regex = tidy_regex(regex);
-    Ok(if lines_include_newline {
+    if lines_include_newline {
         regex_for_newlines(regex)
     } else {
         // If the passed in strings don't include newlines (unlike Sublime) we can't match on
         // them using the original regex. So this tries to rewrite the regex in a way that
         // allows matching against lines without newlines (essentially replacing `\n` with `$`).
         regex_for_no_newlines(regex)
-    })
-}
-
-/// Replace `{{name}}` from `lookup`. A name already being expanded is a cycle.
-pub(crate) fn expand_variables<'a>(
-    raw_regex: &str,
-    lookup: &impl Fn(&str) -> Option<&'a str>,
-    stack: &mut Vec<String>,
-) -> Result<String, VariableCycle> {
-    let mut result = String::new();
-    let mut index = 0;
-    while let Some(((begin, end), (name_begin, name_end))) = next_variable(raw_regex, index) {
-        result.push_str(&raw_regex[index..begin]);
-
-        let var_name = &raw_regex[name_begin..name_end];
-        if stack.iter().any(|seen| seen == var_name) {
-            return Err(VariableCycle(var_name.to_owned()));
-        }
-        let var_raw = lookup(var_name).unwrap_or("");
-        stack.push(var_name.to_owned());
-        let var_resolved = expand_variables(var_raw, lookup, stack)?;
-        stack.pop();
-        result.push_str(&var_resolved);
-
-        index = end;
     }
-    if index < raw_regex.len() {
-        result.push_str(&raw_regex[index..]);
-    }
-    Ok(result)
 }
 
 /// An isolated inline flag, as Sublime Text reads it rather than as Oniguruma does.

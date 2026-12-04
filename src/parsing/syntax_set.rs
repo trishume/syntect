@@ -812,11 +812,10 @@ impl LazyContexts {
         lines_include_newline: bool,
     ) -> Vec<u8> {
         let mut as_written = Vec::new();
+        let mut expanded = crate::parsing::rewrite::Expanded::new(&variables);
         each_regex(&mut contexts, |regex| {
             let raw = regex.as_written();
-            let remade = raw.and_then(|raw| {
-                crate::parsing::rewrite::resolve(raw, &variables, lines_include_newline).ok()
-            });
+            let remade = raw.and_then(|raw| expanded.resolve(raw, lines_include_newline).ok());
             if remade.as_deref() == Some(regex.regex_str()) {
                 as_written.push(raw.map(Box::from));
                 *regex = Regex::new(String::new());
@@ -866,6 +865,7 @@ impl LazyContexts {
         let mut written = as_written.iter();
         // A syntax writes many of its patterns more than once: each is made once.
         let mut made: HashMap<&str, Regex> = HashMap::new();
+        let mut expanded = crate::parsing::rewrite::Expanded::new(&lazy.variables);
         let mut failed = None;
         each_regex(&mut lazy.contexts, |regex| {
             let Some(Some(as_written)) = written.next() else {
@@ -875,11 +875,7 @@ impl LazyContexts {
                 *regex = known.clone();
                 return;
             }
-            match crate::parsing::rewrite::resolve(
-                as_written,
-                &lazy.variables,
-                lazy.lines_include_newline,
-            ) {
+            match expanded.resolve(as_written, lazy.lines_include_newline) {
                 // Not shared: what it was written as goes with it.
                 Ok(pattern) if keep_written => {
                     *regex = Regex::with_written(pattern, Some(as_written.clone()));
