@@ -5,10 +5,6 @@
 < syntax	Hosts File
 243d243
 < syntax	Regular Expressions (Elixir)
-646c646
-< file	testdata/bat/tests/syntax-tests/source/Fortran (Modern)/test_savetxt.f90	Fortran (Modern)	119	2cd7ccea1c07134f
----
-> file	testdata/bat/tests/syntax-tests/source/Fortran (Modern)/test_savetxt.f90	Fortran (Modern)	119	4e1caca8c5d8ef1a
 669c669
 < file	testdata/bat/tests/syntax-tests/source/Hosts/hosts	Hosts File	8	63f730a0fd920371
 ---

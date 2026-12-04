@@ -590,6 +590,7 @@ impl SyntaxDefinition {
     fn parse_regex(raw_regex: &str, state: &ParserState<'_>) -> Result<String, ParseSyntaxError> {
         let regex = Self::resolve_variables(raw_regex, state)?;
         let regex = replace_posix_char_classes(regex);
+        let regex = scope_isolated_flags(regex);
         let regex = if state.lines_include_newline {
             regex_for_newlines(regex)
         } else {
@@ -727,7 +728,8 @@ impl SyntaxDefinition {
 }
 
 /// Re-resolve a raw regex string with the given variables and newline mode.
-/// Applies the full pipeline: resolve_variables → replace_posix → newlines → try_compile.
+/// Applies the full pipeline: resolve_variables → replace_posix → isolated flags → newlines →
+/// try_compile.
 pub(crate) fn re_resolve_regex(
     raw: &str,
     variables: &HashMap<String, String>,
@@ -740,6 +742,7 @@ pub(crate) fn re_resolve_regex(
     };
     let regex = re_resolve_variables(raw, &state)?;
     let regex = replace_posix_char_classes(regex);
+    let regex = scope_isolated_flags(regex);
     let regex = if lines_include_newline {
         regex_for_newlines(regex)
     } else {
@@ -878,6 +881,225 @@ impl ContextNamer {
 
         self.anonymous_index = Some(self.anonymous_index.map(|i| i + 1).unwrap_or(0));
         name
+    }
+}
+
+/// An isolated inline flag, as Sublime Text reads it rather than as Oniguruma does.
+///
+/// Oniguruma reads `ab(?i)c|def` as `ab(?i:c|def)`: the flag opens a group that
+/// runs to the next `)` and takes the alternatives after it along, so `def` does
+/// not match on its own. Sublime's own engine reads it as Perl does — the flag
+/// applies to the rest of its group, and the `|` still separates `ab(?i)c` from
+/// `def` — and so does fancy-regex. Asked of Sublime Text 4206 with
+/// `IsolatedFlag.sublime-syntax` (Murci's `tools/sublime-oracle/probes/`).
+///
+/// So where a flag follows something in its alternative and a `|` comes after
+/// it in the same group, the flag is scoped: the rest of its alternative, and
+/// every later alternative of the group, get a `(?flags:…)` of their own —
+/// `ab(?i:c)|(?i:def)`, which means the same to both engines. bat's Fortran
+/// (Modern) and Vue Component are definitions written for the Perl reading.
+///
+/// A pattern with a backreference is left as it is: Sublime hands those to
+/// Oniguruma, and there it reads the flag Oniguruma's way too (the same probe).
+fn scope_isolated_flags(regex: String) -> String {
+    if !regex.contains('|') || !regex.contains("(?") {
+        return regex;
+    }
+    let mut scoper = FlagScoper {
+        parser: Parser::new(regex.as_bytes()),
+        needed: false,
+        backreference: false,
+    };
+    let scoped = scoper.group(false);
+    if !scoper.needed || scoper.backreference {
+        return regex;
+    }
+    // Only ever split at ASCII bytes, so what was UTF-8 still is.
+    String::from_utf8(scoped).unwrap_or(regex)
+}
+
+struct FlagScoper<'a> {
+    parser: Parser<'a>,
+    /// Whether a group had a flag after something and a `|` after the flag.
+    needed: bool,
+    backreference: bool,
+}
+
+impl FlagScoper<'_> {
+    /// One group's body, up to its closing `)`, which is left for the caller.
+    /// `extended` is whether `x` is on where it starts.
+    fn group(&mut self, mut extended: bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        // The isolated flags met in this group so far, each as `(?flags`,
+        // and whether one of them followed something in its alternative.
+        let mut flags: Vec<Vec<u8>> = Vec::new();
+        let mut after_content = false;
+        let mut content = false;
+        let mut open = 0;
+        loop {
+            match self.parser.peek() {
+                None | Some(b')') => {
+                    out.extend(std::iter::repeat_n(b')', open));
+                    return out;
+                }
+                Some(b'|') => {
+                    self.parser.next();
+                    out.extend(std::iter::repeat_n(b')', open));
+                    out.push(b'|');
+                    self.needed |= after_content;
+                    for flag in &flags {
+                        out.extend_from_slice(flag);
+                        out.push(b':');
+                    }
+                    open = flags.len();
+                    content = false;
+                }
+                Some(b'\\') => {
+                    self.parser.next();
+                    out.push(b'\\');
+                    if let Some(c) = self.parser.peek() {
+                        self.parser.next();
+                        self.backreference |= (c.is_ascii_digit() && c != b'0') || c == b'k';
+                        out.push(c);
+                    }
+                    content = true;
+                }
+                Some(b'[') => {
+                    let (class, _) = self.parser.parse_character_class();
+                    out.extend(class);
+                    content = true;
+                }
+                Some(b'#') if extended => {
+                    while let Some(c) = self.parser.peek() {
+                        self.parser.next();
+                        out.push(c);
+                        if c == b'\n' {
+                            break;
+                        }
+                    }
+                }
+                Some(c) if extended && c.is_ascii_whitespace() => {
+                    self.parser.next();
+                    out.push(c);
+                }
+                Some(b'(') => {
+                    if let Some((flag, on, off)) = self.isolated_flag() {
+                        extended = (extended || on.contains(&b'x')) && !off.contains(&b'x');
+                        after_content |= content;
+                        out.extend_from_slice(&flag);
+                        out.push(b':');
+                        open += 1;
+                        flags.push(flag);
+                    } else {
+                        let inner = self.opening(&mut out, extended);
+                        let body = self.group(inner);
+                        out.extend(body);
+                        if self.parser.peek() == Some(b')') {
+                            self.parser.next();
+                            out.push(b')');
+                        }
+                    }
+                    content = true;
+                }
+                Some(c) => {
+                    self.parser.next();
+                    out.push(c);
+                    content = true;
+                }
+            }
+        }
+    }
+
+    /// At `(`: an isolated flag, consumed, as `(?flags` and the letters it turns
+    /// on and off. Anything else is left where it is.
+    fn isolated_flag(&mut self) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+        let rest = &self.parser.bytes[self.parser.index..];
+        let letters = rest
+            .get(2..)?
+            .iter()
+            .take_while(|c| c.is_ascii_alphabetic() || **c == b'-')
+            .count();
+        if !rest.starts_with(b"(?") || letters == 0 || rest.get(2 + letters) != Some(&b')') {
+            return None;
+        }
+        let flag = rest[..2 + letters].to_vec();
+        let mut halves = rest[2..2 + letters].split(|c| *c == b'-');
+        let on = halves.next().unwrap_or_default().to_vec();
+        let off = halves.next().unwrap_or_default().to_vec();
+        self.parser.index += 3 + letters;
+        Some((flag, on, off))
+    }
+
+    /// Copies a group's opening — `(`, `(?:`, `(?=`, `(?<name>`, `(?i-x:`, a
+    /// comment whole — and says whether `x` is on inside it.
+    fn opening(&mut self, out: &mut Vec<u8>, extended: bool) -> bool {
+        self.parser.next();
+        out.push(b'(');
+        if self.parser.peek() != Some(b'?') {
+            return extended;
+        }
+        self.parser.next();
+        out.push(b'?');
+        match self.parser.peek() {
+            Some(b'#') => {
+                // A comment: up to its `)`, which `group` then finds and copies.
+                while let Some(c) = self.parser.peek() {
+                    if c == b')' {
+                        break;
+                    }
+                    self.parser.next();
+                    out.push(c);
+                }
+                extended
+            }
+            Some(b'<') | Some(b'\'') => {
+                let close = if self.parser.peek() == Some(b'<') {
+                    b'>'
+                } else {
+                    b'\''
+                };
+                self.parser.next();
+                out.push(self.parser.bytes[self.parser.index - 1]);
+                if matches!(self.parser.peek(), Some(b'=') | Some(b'!')) {
+                    self.parser.next();
+                    out.push(self.parser.bytes[self.parser.index - 1]);
+                    return extended;
+                }
+                while let Some(c) = self.parser.peek() {
+                    self.parser.next();
+                    out.push(c);
+                    if c == close {
+                        break;
+                    }
+                }
+                extended
+            }
+            _ => {
+                let mut on = true;
+                let mut inner = extended;
+                while let Some(c) = self.parser.peek() {
+                    if c == b'-' {
+                        on = false;
+                    } else if c.is_ascii_alphabetic() {
+                        if c == b'x' {
+                            inner = on;
+                        }
+                    } else {
+                        break;
+                    }
+                    self.parser.next();
+                    out.push(c);
+                }
+                // `:`, `=`, `!` or `>`: what kind of group it is.
+                if let Some(c) = self.parser.peek() {
+                    if c != b')' {
+                        self.parser.next();
+                        out.push(c);
+                    }
+                }
+                inner
+            }
+        }
     }
 }
 
@@ -1194,6 +1416,69 @@ impl Parser<'_> {
 mod tests {
     use super::*;
     use crate::parsing::Scope;
+
+    #[test]
+    fn an_isolated_flag_stops_at_the_alternation_as_sublime_reads_it() {
+        assert_eq!(
+            scope_isolated_flags("ab(?i)c|def".into()),
+            "ab(?i:c)|(?i:def)"
+        );
+        assert_eq!(
+            scope_isolated_flags("(?:x(?i)y|z)".into()),
+            "(?:x(?i:y)|(?i:z))"
+        );
+        // Every flag met so far reaches the alternatives after it, in order.
+        assert_eq!(
+            scope_isolated_flags("a(?i)b|c(?-i)d|e".into()),
+            "a(?i:b)|(?i:c(?-i:d))|(?i:(?-i:e))"
+        );
+        for (pattern, text, matches) in [
+            ("ab(?i)c|def", "def", true),
+            ("ab(?i)c|def", "abC", true),
+            ("ab(?i)c|def", "DEF", true),
+            ("ab(?i)c|def", "aBc", false),
+            ("(?:x(?i)y|z)", "z", true),
+        ] {
+            let regex = Regex::new(scope_isolated_flags(pattern.into()));
+            assert_eq!(
+                regex.search(text, 0, text.len(), None, true),
+                matches,
+                "{pattern} on {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_isolated_flag_that_reads_the_same_either_way_is_left_alone() {
+        for pattern in [
+            // Nothing before the flag in its alternative.
+            "(?i)abc|def",
+            "abc|(?i)def|ghi",
+            // No alternation after it.
+            "ab(?i)c",
+            "(?:ab(?i)c)|def",
+            // A backreference: Sublime runs those on Oniguruma, which reads it that way.
+            "(q)\\1(?i)c|ghi",
+            // Not a flag: a class, an escape, a comment.
+            "a[(?i)]b|c",
+            "a\\(?i\\)b|c",
+            "a(?#(?i))b|c",
+        ] {
+            assert_eq!(scope_isolated_flags(pattern.into()), pattern);
+        }
+    }
+
+    #[test]
+    fn an_isolated_flag_is_found_past_extended_mode_comments() {
+        // In `x` mode a `#` runs to the end of the line, `|` and `(` included.
+        let pattern = "(?x)\n  # a | b ( c\n  ab (?i) c\n| def";
+        assert_eq!(
+            scope_isolated_flags(pattern.into()),
+            "(?x:\n  # a | b ( c\n  ab (?i: c\n))|(?x:(?i: def))"
+        );
+        // Outside `x` mode the same `#` is a character, and so is the `|` after it.
+        assert_eq!(scope_isolated_flags("a#(?i)b|c".into()), "a#(?i:b)|(?i:c)");
+    }
 
     #[test]
     fn can_parse() {
