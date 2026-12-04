@@ -131,25 +131,26 @@ impl Prefilter {
     fn extract(pattern: &str) -> Option<Prefilter> {
         use regex_syntax::hir::literal::{ExtractKind, Extractor};
 
-        let hir = match regex_syntax::Parser::new().parse(pattern) {
-            Ok(hir) => hir,
-            // A pattern `regex-syntax` will not read may
-            // still *start* with one it will. `(?=X)…` says that a match here
-            // requires `X` to match here too, so whatever every match of `X`
-            // has to begin with, every match of the whole pattern has to begin
-            // with. Around half of Sublime's patterns get no prefilter because
-            // of lookaround, and a good few of those are lookaround at the
-            // front — this is the half of that half which is nearly free.
-            //
-            // Still a necessary condition and nothing more: the literals are
-            // required *at the match position*, so requiring them anywhere in
-            // the rest of the line is weaker than the truth, which is the safe
-            // direction. And it is checked either way — every rejection goes
-            // to the engine it skipped under the `debug_assert` in `search`.
-            Err(_) => regex_syntax::Parser::new()
-                .parse(lookahead_head(pattern)?)
-                .ok()?,
-        };
+        let parse = |pattern: &str| regex_syntax::Parser::new().parse(pattern).ok();
+        // A pattern `regex-syntax` will not read may still *start* with one it
+        // will. `(?=X)…` says that a match here requires `X` to match here
+        // too, so whatever every match of `X` has to begin with, every match
+        // of the whole pattern has to begin with. Around half of Sublime's
+        // patterns get no prefilter because of lookaround, and a good few of
+        // those are lookaround at the front.
+        //
+        // Still a necessary condition and nothing more: the literals are
+        // required *at the match position*, so requiring them anywhere in the
+        // rest of the line is weaker than the truth, which is the safe
+        // direction. And it is checked either way — every rejection goes to
+        // the engine it skipped under the `debug_assert` in `search`.
+        //
+        // Failing that, the part in front of the first lookaround: `HX` with
+        // `X` a lookaround matches only where `H` does.
+        let hir = parse(pattern)
+            .or_else(|| parse(lookahead_head(pattern)?))
+            .or_else(|| parse(lookaround_free_head(pattern)?))
+            .or_else(|| parse(lookaround_free_head(lookahead_head(pattern)?)?))?;
         let seq = Extractor::new().kind(ExtractKind::Prefix).extract(&hir);
         let literals = seq.literals()?;
         // An empty literal is a prefix of everything and rules nothing out;
@@ -186,7 +187,7 @@ impl Prefilter {
 /// The scan has to know about escapes and character classes, or `(?=[)])`
 /// ends at the wrong place — and a lookahead cut short is a *different*
 /// expression, which is the one way this could produce literals that are not
-/// required.
+/// required. See [`structure`].
 ///
 /// **And the lookahead has to govern the whole pattern.** `(?=X)|Y` is an
 /// alternation whose second branch never sees `X` at all, so `X`'s literals
@@ -203,43 +204,95 @@ impl Prefilter {
 fn lookahead_head(pattern: &str) -> Option<&str> {
     let rest = pattern.strip_prefix("(?=")?;
     // Where the lookahead group ends, and then whether what follows it is
-    // another way for the whole pattern to match. Two passes, because they are
-    // two questions: the first `)` at depth zero closes the group, and every
-    // later paren belongs to something else — reading them as if they could
-    // still close it is how this returned `\bfn\b)(?<!\.` for
-    // `(?=\bfn\b)(?<!\.)`, which is not an expression at all.
-    let scan = |from: usize, stop_at_depth_zero: bool| -> Option<usize> {
-        let (mut depth, mut escaped, mut in_class) = (1usize, false, false);
-        for (at, c) in rest[from..].char_indices() {
-            if escaped {
-                escaped = false;
+    // another way for the whole pattern to match. Reading later parens as if
+    // they could still close the group is how this once returned
+    // `\bfn\b)(?<!\.` for `(?=\bfn\b)(?<!\.)`, which is not an expression.
+    let (mut depth, mut end) = (1usize, None);
+    for (at, c) in structure(rest) {
+        match c {
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 && end.is_none() {
+                    end = Some(at);
+                    depth = 1;
+                }
+            }
+            // A branch of the whole pattern, which never sees the lookahead.
+            b'|' if depth == 1 && end.is_some() => return None,
+            _ => {}
+        }
+    }
+    match end {
+        Some(end) if end > 0 => Some(&rest[..end]),
+        _ => None,
+    }
+}
+
+/// What comes before the first lookaround at the top level of `pattern`, if
+/// there is one and something comes before it: every match of the whole
+/// begins with a match of that. Not when the top level is an alternation,
+/// whose other branches need not start with it.
+fn lookaround_free_head(pattern: &str) -> Option<&str> {
+    let (mut depth, mut cut) = (0usize, None);
+    for (at, c) in structure(pattern) {
+        match c {
+            b'(' => {
+                if depth == 0
+                    && cut.is_none()
+                    && ["(?=", "(?!", "(?<=", "(?<!"]
+                        .iter()
+                        .any(|open| pattern[at..].starts_with(open))
+                {
+                    cut = Some(at);
+                }
+                depth += 1;
+            }
+            b')' => depth = depth.checked_sub(1)?,
+            b'|' if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    match cut {
+        Some(at) if at > 0 => Some(&pattern[..at]),
+        _ => None,
+    }
+}
+
+/// The parens and bars of `pattern` that are structure — not escaped, not in
+/// a character class, not in a `(?#…)` comment — with their byte offsets.
+///
+/// Classes nest in Oniguruma (`[a[^b]]`), and a `]` first in a class is a
+/// member: a flat reading of Julia's nested classes ended a lookahead early.
+fn structure(pattern: &str) -> Vec<(usize, u8)> {
+    let bytes = pattern.as_bytes();
+    let (mut found, mut class, mut at) = (Vec::new(), 0usize, 0);
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' => at += 1,
+            b'[' => {
+                class += 1;
+                at += 1;
+                if bytes.get(at) == Some(&b'^') {
+                    at += 1;
+                }
+                if bytes.get(at) == Some(&b']') {
+                    at += 1;
+                }
                 continue;
             }
-            match c {
-                '\\' => escaped = true,
-                '[' if !in_class => in_class = true,
-                ']' if in_class => in_class = false,
-                '(' if !in_class => depth += 1,
-                ')' if !in_class => {
-                    depth -= 1;
-                    if depth == 0 && stop_at_depth_zero {
-                        return Some(from + at);
-                    }
-                }
-                // Only asked for on the second pass, where `depth` starts at
-                // one for the pattern itself: a `|` here is a branch of the
-                // whole pattern, and it never sees the lookahead.
-                '|' if !in_class && depth == 1 && !stop_at_depth_zero => return Some(from + at),
-                _ => {}
-            }
+            b']' if class > 0 => class -= 1,
+            _ if class > 0 => {}
+            b'(' if pattern[at..].starts_with("(?#") => match pattern[at..].find(')') {
+                Some(close) => at += close,
+                None => break,
+            },
+            c @ (b'(' | b')' | b'|') => found.push((at, c)),
+            _ => {}
         }
-        None
-    };
-    let end = scan(0, true)?;
-    if end == 0 || scan(end + 1, false).is_some() {
-        return None;
+        at += 1;
     }
-    Some(&rest[..end])
+    found
 }
 
 /// A region contains text positions for capture groups in a match result.
