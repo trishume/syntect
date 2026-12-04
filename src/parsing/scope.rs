@@ -197,16 +197,19 @@ impl ScopeRepository {
         //
         // `syntax_test_java.java:10197` is the file: nine assertions asking for
         // `meta.annotation..identifier.java`, which ST passes and this failed.
-        let parts: Vec<usize> = s
-            .split('.')
-            .filter(|a| !a.is_empty())
-            .map(|a| self.atom_to_index(a))
-            .collect();
         // The internal representation supports at most 8 atoms (packed into
         // two u64 fields). Scopes with more atoms are silently truncated to
         // 8; the first 8 atoms still provide meaningful scope matching for
         // any realistic selector depth.
-        let len = parts.len().min(8);
+        let mut parts = [0; 8];
+        let mut len = 0;
+        for atom in s.split('.').filter(|a| !a.is_empty()) {
+            let index = self.atom_to_index(atom);
+            if let Some(part) = parts.get_mut(len) {
+                *part = index;
+                len += 1;
+            }
+        }
         pack_as_u16s(&parts[..len])
     }
 
