@@ -45,6 +45,7 @@ pub(crate) fn resolve(
         &mut Vec::new(),
     )?;
     let regex = replace_posix_char_classes(regex);
+    let regex = replace_octal_escapes(regex);
     let regex = tidy_regex(regex);
     Ok(if lines_include_newline {
         regex_for_newlines(regex)
@@ -347,6 +348,57 @@ impl Tidier<'_> {
     }
 }
 
+/// Oniguruma's `\o`, in a form both engines read.
+///
+/// `\o{17}` is the code point written in octal, and any other `\o` is a
+/// literal `o` — measured, not documented: `a\o{[0-7]+}` matches `ao{12}`.
+/// fancy-regex refuses `\o` outright, which cost it `bat`'s Elixir regex
+/// syntax. `\x{f}` and `o` mean to Oniguruma what those meant.
+pub(crate) fn replace_octal_escapes(regex: String) -> String {
+    if !regex.contains("\\o") {
+        return regex;
+    }
+    let bytes = regex.as_bytes();
+    let mut out = String::with_capacity(regex.len());
+    let mut copied = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] != b'\\' {
+            at += 1;
+            continue;
+        }
+        if bytes.get(at + 1) != Some(&b'o') {
+            // Some other escape, `\\` included: skipped whole.
+            at += 2;
+            continue;
+        }
+        out.push_str(&regex[copied..at]);
+        let digits = bytes[at + 2..]
+            .strip_prefix(b"{")
+            .map(|rest| {
+                rest.iter()
+                    .take_while(|b| (b'0'..=b'7').contains(b))
+                    .count()
+            })
+            .filter(|&digits| digits > 0 && bytes.get(at + 3 + digits) == Some(&b'}'));
+        let code_point =
+            digits.and_then(|digits| u32::from_str_radix(&regex[at + 3..at + 3 + digits], 8).ok());
+        match (digits, code_point) {
+            (Some(digits), Some(code_point)) => {
+                out.push_str(&format!("\\x{{{code_point:x}}}"));
+                at += 4 + digits;
+            }
+            _ => {
+                out.push('o');
+                at += 2;
+            }
+        }
+        copied = at;
+    }
+    out.push_str(&regex[copied..]);
+    out
+}
+
 /// In fancy-regex, POSIX character classes only match ASCII characters.
 ///
 /// Sublime's syntaxes expect them to match Unicode characters as well, so transform them to
@@ -599,6 +651,38 @@ mod tests {
                 from = whole.1;
             }
             assert_eq!(found, expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn an_octal_escape_means_to_both_engines_what_it_meant_to_oniguruma() {
+        for (pattern, rewritten, texts) in [
+            (r"\o{17}", r"\x{f}", &["\u{f}", "o{17}"][..]),
+            (
+                r"a\o{[0-7]+}",
+                r"ao{[0-7]+}",
+                &["ao{12}", "a\\o{12}", "a\u{f}"][..],
+            ),
+            (r"x\ob", "xob", &["xob", "x\\ob"][..]),
+            (r"\\o{17}", r"\\o{17}", &["\\o{17}", "\u{f}"][..]),
+            (
+                r"[\o{101}-\o{132}]+",
+                r"[\x{41}-\x{5a}]+",
+                &["QZ", "qz"][..],
+            ),
+        ] {
+            assert_eq!(replace_octal_escapes(pattern.into()), rewritten);
+            if cfg!(feature = "regex-onig") {
+                let before = Regex::new(pattern.into());
+                let after = Regex::new(rewritten.into());
+                for text in texts {
+                    assert_eq!(
+                        before.search(text, 0, text.len(), None, true),
+                        after.search(text, 0, text.len(), None, true),
+                        "{pattern} on {text:?}"
+                    );
+                }
+            }
         }
     }
 

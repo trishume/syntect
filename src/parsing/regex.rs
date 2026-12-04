@@ -531,12 +531,24 @@ mod regex_impl {
     }
 
     impl Regex {
-        pub fn new(regex_str: &str) -> Result<Regex, Box<dyn Error + Send + Sync + 'static>> {
-            let result = fancy_regex::RegexBuilder::new(regex_str)
+        /// Every pattern's builder: Oniguruma's reading, searched from a position.
+        ///
+        /// The size limit is the `regex` crate's on what fancy-regex hands it,
+        /// and its default refuses a counted repetition of a Unicode class —
+        /// `bat`'s `hosts` has `[\w.-]{254,}`, which is 254 copies of `\w`.
+        /// Raised so that every definition loads: that pattern then takes about
+        /// 70 ms and 25 MB to compile, paid only where it is searched.
+        fn builder(regex_str: &str) -> fancy_regex::RegexBuilder {
+            let mut builder = fancy_regex::RegexBuilder::new(regex_str);
+            builder
                 .oniguruma_mode(true)
                 .seek(true)
-                .build();
-            match result {
+                .delegate_size_limit(32 << 20);
+            builder
+        }
+
+        pub fn new(regex_str: &str) -> Result<Regex, Box<dyn Error + Send + Sync + 'static>> {
+            match Self::builder(regex_str).build() {
                 Ok(regex) => Ok(Regex { regex }),
                 Err(error) => Err(Box::new(error)),
             }
@@ -545,12 +557,7 @@ mod regex_impl {
         pub fn new_find_not_empty(
             regex_str: &str,
         ) -> Result<Regex, Box<dyn Error + Send + Sync + 'static>> {
-            let result = fancy_regex::RegexBuilder::new(regex_str)
-                .oniguruma_mode(true)
-                .find_not_empty(true)
-                .seek(true)
-                .build();
-            match result {
+            match Self::builder(regex_str).find_not_empty(true).build() {
                 Ok(regex) => Ok(Regex { regex }),
                 Err(error) => Err(Box::new(error)),
             }
