@@ -120,11 +120,38 @@ fn default_syntax_version() -> u32 {
 }
 
 /// The lazy-loaded parts of a [`SyntaxReference`].
+///
+/// Packed, a pattern is kept as it was written wherever that is enough to make
+/// it again — its variables are the syntax's own, in [`SyntaxReference::variables`]
+/// already — and the pattern itself holds an empty string until it is
+/// unpacked. A definition repeats its variables' text in pattern after
+/// pattern, so this is about a tenth of a set's packed contexts (#541).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct LazyContexts {
     #[serde(serialize_with = "ordered_map")]
     pub(crate) context_ids: HashMap<String, ContextId>,
     pub(crate) contexts: Vec<Context>,
+    /// One entry per regex, in [`each_regex`] order: the pattern as written,
+    /// or `None` where the pattern holds its own text. Empty once unpacked.
+    as_written: Vec<Option<String>>,
+    /// The newline mode the patterns are made for.
+    lines_include_newline: bool,
+}
+
+/// Every regex the contexts hold, and the pattern each was written as where it
+/// is known: a rule's own and an `embed`'s escape, in the order packing and
+/// unpacking both rely on.
+fn each_regex(contexts: &mut [Context], mut f: impl FnMut(&mut Regex, &mut Option<String>)) {
+    for context in contexts {
+        for pattern in &mut context.patterns {
+            if let Pattern::Match(match_pat) = pattern {
+                f(&mut match_pat.regex, &mut match_pat.raw_regex_str);
+                if let MatchOperation::Embed { escape, .. } = &mut match_pat.operation {
+                    f(&mut escape.escape_regex, &mut escape.raw_escape_regex_str);
+                }
+            }
+        }
+    }
 }
 
 /// A syntax set builder is used for loading syntax definitions from the file
@@ -397,25 +424,34 @@ impl SyntaxSet {
             ..
         } = self;
 
+        // Unpacked once each, owned, and knowing how each pattern was written,
+        // so that the set this builds packs them that way too. A corrupt one
+        // contributes no contexts: `into_builder` does not panic, and parsing
+        // that syntax still reports the error.
         let mut context_map = HashMap::new();
+        let mut all_context_ids = Vec::with_capacity(syntaxes.len());
         for (syntax_index, syntax) in syntaxes.iter().enumerate() {
-            let Ok(contexts) = syntax.contexts() else {
+            let Ok(lazy) =
+                LazyContexts::unpack(&syntax.serialized_lazy_contexts, &syntax.variables, true)
+            else {
+                all_context_ids.push(HashMap::new());
                 continue;
             };
-            for (context_index, context) in contexts.iter().enumerate() {
+            for (context_index, context) in lazy.contexts.into_iter().enumerate() {
                 context_map.insert(
                     ContextId {
                         syntax_index,
                         context_index,
                     },
-                    context.clone(),
+                    context,
                 );
             }
+            all_context_ids.push(lazy.context_ids);
         }
 
         let mut builder_syntaxes = Vec::with_capacity(syntaxes.len());
 
-        for syntax in syntaxes {
+        for (syntax, context_ids) in syntaxes.into_iter().zip(all_context_ids) {
             let SyntaxReference {
                 name,
                 file_extensions,
@@ -424,19 +460,11 @@ impl SyntaxSet {
                 hidden,
                 variables,
                 version,
-                serialized_lazy_contexts,
                 ..
             } = syntax;
 
-            // A corrupt blob cannot be rebuilt. An empty context map keeps
-            // `into_builder` from panicking; parsing still reports the error.
-            let lazy_contexts = LazyContexts::deserialize(&serialized_lazy_contexts[..])
-                .unwrap_or_else(|_| LazyContexts {
-                    context_ids: HashMap::new(),
-                    contexts: Vec::new(),
-                });
-            let mut builder_contexts = HashMap::with_capacity(lazy_contexts.context_ids.len());
-            for (name, context_id) in lazy_contexts.context_ids {
+            let mut builder_contexts = HashMap::with_capacity(context_ids.len());
+            for (name, context_id) in context_ids {
                 if let Some(context) = context_map.remove(&context_id) {
                     builder_contexts.insert(name, context);
                 }
@@ -606,8 +634,7 @@ impl SyntaxReference {
         if let Some(contexts) = self.lazy_contexts.get() {
             return Ok(contexts);
         }
-        let parsed = LazyContexts::deserialize(&self.serialized_lazy_contexts)
-            .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))?;
+        let parsed = LazyContexts::unpack(&self.serialized_lazy_contexts, &self.variables, false)?;
         // Another thread may have stored the same bytes first.
         let _ = self.lazy_contexts.set(parsed);
         self.lazy_contexts.get().ok_or_else(|| {
@@ -617,8 +644,70 @@ impl SyntaxReference {
 }
 
 impl LazyContexts {
-    fn deserialize(data: &[u8]) -> Result<LazyContexts, crate::dumps::DumpError> {
-        crate::dumps::from_reader(data)
+    /// Packs `contexts`, each pattern as it was written where making it again
+    /// from that gives back exactly the pattern it is — which is checked here,
+    /// pattern by pattern, rather than assumed.
+    fn pack(
+        context_ids: HashMap<String, ContextId>,
+        mut contexts: Vec<Context>,
+        variables: &HashMap<String, String>,
+        lines_include_newline: bool,
+    ) -> Vec<u8> {
+        let mut as_written = Vec::new();
+        each_regex(&mut contexts, |regex, raw| {
+            let remade = raw.as_deref().and_then(|raw| {
+                crate::parsing::rewrite::resolve(raw, variables, lines_include_newline).ok()
+            });
+            if remade.as_deref() == Some(regex.regex_str()) {
+                as_written.push(raw.take());
+                *regex = Regex::new(String::new());
+            } else {
+                as_written.push(None);
+            }
+        });
+        crate::dumps::dump_binary(&LazyContexts {
+            context_ids,
+            contexts,
+            as_written,
+            lines_include_newline,
+        })
+    }
+
+    /// Unpacks what [`pack`](Self::pack) made, with the syntax's `variables`.
+    /// `keep_written` leaves each pattern knowing how it was written, which
+    /// only a set being taken apart to build another needs.
+    fn unpack(
+        data: &[u8],
+        variables: &HashMap<String, String>,
+        keep_written: bool,
+    ) -> Result<LazyContexts, ParsingError> {
+        let corrupt = |err: String| ParsingError::CorruptLazyContexts(err);
+        let mut lazy: LazyContexts =
+            crate::dumps::from_reader(data).map_err(|err| corrupt(err.to_string()))?;
+        let as_written = std::mem::take(&mut lazy.as_written);
+        let mut written = as_written.into_iter();
+        let mut failed = None;
+        each_regex(&mut lazy.contexts, |regex, raw| {
+            let Some(Some(as_written)) = written.next() else {
+                return;
+            };
+            match crate::parsing::rewrite::resolve(
+                &as_written,
+                variables,
+                lazy.lines_include_newline,
+            ) {
+                Ok(pattern) => *regex = crate::parsing::regex::interned(pattern),
+                Err(cycle) => failed = Some(format!("variable cycle through {}", cycle.0)),
+            }
+            if keep_written {
+                *raw = Some(as_written);
+            }
+        });
+        match (failed, written.next()) {
+            (Some(err), _) => Err(corrupt(err)),
+            (None, Some(_)) => Err(corrupt("more packed patterns than regexes".into())),
+            (None, None) => Ok(lazy),
+        }
     }
 }
 
@@ -897,12 +986,12 @@ impl SyntaxSetBuilder {
         //  * the borrow checker
         // makes it necessary to set these up as the last step.
         for syntax in &mut syntaxes {
-            let lazy_contexts = LazyContexts {
-                context_ids: all_context_ids.remove(0),
-                contexts: all_contexts.remove(0),
-            };
-
-            syntax.serialized_lazy_contexts = crate::dumps::dump_binary(&lazy_contexts);
+            syntax.serialized_lazy_contexts = LazyContexts::pack(
+                all_context_ids.remove(0),
+                all_contexts.remove(0),
+                &syntax.variables,
+                lines_include_newline,
+            );
         }
 
         SyntaxSet {
@@ -1264,7 +1353,6 @@ impl SyntaxSetBuilder {
                         &mut crate::parsing::yaml_load::ParserState {
                             scope_repo: &mut scope_repo,
                             variables: child.variables.clone(),
-                            variable_regex: Regex::new(r"\{\{([A-Za-z0-9_]+)\}\}".into()),
                             backref_regex: Regex::new(r"\\\d".into()),
                             lines_include_newline,
                             version: child.version,
@@ -1360,7 +1448,6 @@ impl SyntaxSetBuilder {
                         &mut crate::parsing::yaml_load::ParserState {
                             scope_repo: &mut scope_repo,
                             variables: syntax.variables.clone(),
-                            variable_regex: Regex::new(r"\{\{([A-Za-z0-9_]+)\}\}".into()),
                             backref_regex: Regex::new(r"\\\d".into()),
                             lines_include_newline,
                             version: syntax.version,
@@ -1718,6 +1805,95 @@ mod tests {
         utils::testdata,
     };
     use std::collections::HashMap;
+
+    /// The patterns of a syntax's packed contexts, as they come back unpacked,
+    /// and how many were packed as written.
+    fn packed_patterns(syntax: &SyntaxReference) -> (Vec<String>, usize) {
+        let packed: LazyContexts =
+            crate::dumps::from_reader(&syntax.serialized_lazy_contexts[..]).unwrap();
+        let written = packed.as_written.iter().flatten().count();
+        let mut contexts = syntax.contexts().unwrap().to_vec();
+        let mut patterns = Vec::new();
+        each_regex(&mut contexts, |regex, _| {
+            patterns.push(regex.regex_str().to_owned())
+        });
+        (patterns, written)
+    }
+
+    #[test]
+    fn a_pattern_is_packed_as_written_and_unpacked_as_it_was() {
+        let yaml = r#"
+name: Packed
+scope: source.packed
+variables:
+  word: '[a-z]+'
+  pair: '{{word}}={{word}}'
+contexts:
+  main:
+    - match: '{{pair}}$'
+      scope: keyword.packed
+    - match: '(?x) {{word}}  # a comment'
+      scope: string.packed
+    - match: '<<'
+      embed: inner
+      escape: '{{word}}>>'
+  inner:
+    - match: 'x'
+"#;
+        let mut builder = SyntaxSetBuilder::new();
+        builder.add(SyntaxDefinition::load_from_str(yaml, true, None).unwrap());
+        let set = builder.build();
+        let syntax = set.find_syntax_by_name("Packed").unwrap();
+        let (patterns, written) = packed_patterns(syntax);
+        assert!(
+            patterns.contains(&"[a-z]+=[a-z]+(?m:$)".to_owned()),
+            "{patterns:?}"
+        );
+        assert!(
+            patterns.contains(&"(?x) [a-z]+ ".to_owned()),
+            "{patterns:?}"
+        );
+        assert!(patterns.contains(&"[a-z]+>>".to_owned()), "{patterns:?}");
+        assert!(written >= 4, "{written} of {patterns:?}");
+
+        // Taken apart and built again, as a set merged with a folder is, the
+        // patterns are still packed as written.
+        let mut builder = set.into_builder();
+        builder.add(
+            SyntaxDefinition::load_from_str(
+                "name: Other\nscope: source.other\ncontexts:\n  main: []\n",
+                true,
+                None,
+            )
+            .unwrap(),
+        );
+        let rebuilt = builder.build();
+        let again = packed_patterns(rebuilt.find_syntax_by_name("Packed").unwrap());
+        assert_eq!(again, (patterns, written));
+    }
+
+    #[test]
+    fn a_pattern_its_written_form_does_not_give_back_is_packed_whole() {
+        let mut builder = SyntaxSetBuilder::new();
+        let mut syntax = SyntaxDefinition::load_from_str(
+            "name: Whole\nscope: source.whole\ncontexts:\n  main:\n    - match: 'abc'\n",
+            true,
+            None,
+        )
+        .unwrap();
+        for context in syntax.contexts.values_mut() {
+            for pattern in &mut context.patterns {
+                if let Pattern::Match(m) = pattern {
+                    m.raw_regex_str = Some("not what it became".into());
+                }
+            }
+        }
+        builder.add(syntax);
+        let set = builder.build();
+        let (patterns, written) = packed_patterns(set.find_syntax_by_name("Whole").unwrap());
+        assert!(patterns.contains(&"abc".to_owned()), "{patterns:?}");
+        assert_eq!(written, 0);
+    }
 
     #[test]
     fn can_load() {

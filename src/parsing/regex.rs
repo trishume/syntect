@@ -83,7 +83,7 @@ impl Interned {
     }
 }
 
-fn interned(regex_str: String) -> Regex {
+pub(crate) fn interned(regex_str: String) -> Regex {
     static TABLE: OnceLock<Mutex<Interned>> = OnceLock::new();
     // An entry is one insert, so a lock poisoned by a panic elsewhere still
     // guards a consistent map.

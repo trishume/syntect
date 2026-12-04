@@ -1,4 +1,5 @@
-use super::regex::{Regex, Region};
+use super::regex::Regex;
+use super::rewrite::{self, Parser, VariableCycle};
 use super::scope::*;
 use super::syntax_definition::*;
 use std::collections::{HashMap, HashSet};
@@ -42,6 +43,12 @@ pub enum ParseSyntaxError {
     VariableCycle(String),
 }
 
+impl From<VariableCycle> for ParseSyntaxError {
+    fn from(VariableCycle(name): VariableCycle) -> Self {
+        ParseSyntaxError::VariableCycle(name)
+    }
+}
+
 fn pop_count_from_yaml(count: i64) -> Result<usize, ParseSyntaxError> {
     usize::try_from(count).map_err(|_| ParseSyntaxError::TypeMismatch)
 }
@@ -65,7 +72,6 @@ fn str_to_scopes(s: &str, repo: &mut ScopeRepository) -> Result<Vec<Scope>, Pars
 pub(crate) struct ParserState<'a> {
     pub(crate) scope_repo: &'a mut ScopeRepository,
     pub(crate) variables: HashMap<String, String>,
-    pub(crate) variable_regex: Regex,
     pub(crate) backref_regex: Regex,
     pub(crate) lines_include_newline: bool,
     pub(crate) version: u32,
@@ -155,7 +161,6 @@ impl SyntaxDefinition {
         let mut state = ParserState {
             scope_repo,
             variables,
-            variable_regex: Regex::new(r"\{\{([A-Za-z0-9_]+)\}\}".into()),
             backref_regex: Regex::new(r"\\\d".into()),
             lines_include_newline,
             version,
@@ -208,7 +213,7 @@ impl SyntaxDefinition {
                 .map(|s| {
                     let regex = Self::resolve_variables(s, &state)?;
                     Self::try_compile_regex(&regex)?;
-                    Ok(regex)
+                    Ok::<_, ParseSyntaxError>(regex)
                 })
                 .transpose()?,
             hidden: get_key(h, "hidden", |x| x.as_bool()).unwrap_or(false),
@@ -594,17 +599,7 @@ impl SyntaxDefinition {
         raw_regex: &str,
         state: &mut ParserState<'_>,
     ) -> Result<String, ParseSyntaxError> {
-        let regex = Self::resolve_variables(raw_regex, state)?;
-        let regex = replace_posix_char_classes(regex);
-        let regex = tidy_regex(regex);
-        let regex = if state.lines_include_newline {
-            regex_for_newlines(regex)
-        } else {
-            // If the passed in strings don't include newlines (unlike Sublime) we can't match on
-            // them using the original regex. So this tries to rewrite the regex in a way that
-            // allows matching against lines without newlines (essentially replacing `\n` with `$`).
-            regex_for_no_newlines(regex)
-        };
+        let regex = rewrite::resolve(raw_regex, &state.variables, state.lines_include_newline)?;
         if !state.defer_regex_validation {
             validate_once(&regex, &mut state.validated)?;
         }
@@ -615,12 +610,11 @@ impl SyntaxDefinition {
         raw_regex: &str,
         state: &ParserState<'_>,
     ) -> Result<String, ParseSyntaxError> {
-        expand_variables(
+        Ok(rewrite::expand_variables(
             raw_regex,
-            &state.variable_regex,
             &|name| state.variables.get(name).map(String::as_str),
             &mut Vec::new(),
-        )
+        )?)
     }
 
     fn try_compile_regex(regex_str: &str) -> Result<(), ParseSyntaxError> {
@@ -741,19 +735,7 @@ pub(crate) fn re_resolve_regex(
     lines_include_newline: bool,
     validated: &mut HashSet<String>,
 ) -> Result<String, ParseSyntaxError> {
-    let variable_regex = Regex::new(r"\{\{([A-Za-z0-9_]+)\}\}".into());
-    let state = ReResolveState {
-        variables,
-        variable_regex: &variable_regex,
-    };
-    let regex = re_resolve_variables(raw, &state)?;
-    let regex = replace_posix_char_classes(regex);
-    let regex = tidy_regex(regex);
-    let regex = if lines_include_newline {
-        regex_for_newlines(regex)
-    } else {
-        regex_for_no_newlines(regex)
-    };
+    let regex = rewrite::resolve(raw, variables, lines_include_newline)?;
     validate_once(&regex, validated)?;
     Ok(regex)
 }
@@ -769,56 +751,6 @@ fn validate_once(regex: &str, validated: &mut HashSet<String>) -> Result<(), Par
         validated.insert(regex.to_owned());
     }
     Ok(())
-}
-
-struct ReResolveState<'a> {
-    variables: &'a HashMap<String, String>,
-    variable_regex: &'a Regex,
-}
-
-fn re_resolve_variables(
-    raw_regex: &str,
-    state: &ReResolveState<'_>,
-) -> Result<String, ParseSyntaxError> {
-    expand_variables(
-        raw_regex,
-        state.variable_regex,
-        &|name| state.variables.get(name).map(String::as_str),
-        &mut Vec::new(),
-    )
-}
-
-/// Replace `{{name}}` from `lookup`. A name already being expanded is a cycle.
-fn expand_variables<'a>(
-    raw_regex: &str,
-    variable_regex: &Regex,
-    lookup: &impl Fn(&str) -> Option<&'a str>,
-    stack: &mut Vec<String>,
-) -> Result<String, ParseSyntaxError> {
-    let mut result = String::new();
-    let mut index = 0;
-    let mut region = Region::new();
-    while variable_regex.search(raw_regex, index, raw_regex.len(), Some(&mut region), true) {
-        let (begin, end) = region.pos(0).unwrap();
-        result.push_str(&raw_regex[index..begin]);
-
-        let var_pos = region.pos(1).unwrap();
-        let var_name = &raw_regex[var_pos.0..var_pos.1];
-        if stack.iter().any(|seen| seen == var_name) {
-            return Err(ParseSyntaxError::VariableCycle(var_name.to_owned()));
-        }
-        let var_raw = lookup(var_name).unwrap_or("");
-        stack.push(var_name.to_owned());
-        let var_resolved = expand_variables(var_raw, variable_regex, lookup, stack)?;
-        stack.pop();
-        result.push_str(&var_resolved);
-
-        index = end;
-    }
-    if index < raw_regex.len() {
-        result.push_str(&raw_regex[index..]);
-    }
-    Ok(result)
 }
 
 /// Drop the captures naming a group that does not consume.
@@ -905,407 +837,6 @@ impl ContextNamer {
 
         self.anonymous_index = Some(self.anonymous_index.map(|i| i + 1).unwrap_or(0));
         name
-    }
-}
-
-/// An isolated inline flag, as Sublime Text reads it rather than as Oniguruma does.
-///
-/// Oniguruma reads `ab(?i)c|def` as `ab(?i:c|def)`: the flag opens a group that
-/// runs to the next `)` and takes the alternatives after it along, so `def` does
-/// not match on its own. Sublime's own engine reads it as Perl does — the flag
-/// applies to the rest of its group, and the `|` still separates `ab(?i)c` from
-/// `def` — and so does fancy-regex. Asked of Sublime Text 4206 with
-/// `IsolatedFlag.sublime-syntax` (Murci's `tools/sublime-oracle/probes/`).
-///
-/// So where a flag follows something in its alternative and a `|` comes after
-/// it in the same group, the flag is scoped: the rest of its alternative, and
-/// every later alternative of the group, get a `(?flags:…)` of their own —
-/// `ab(?i:c)|(?i:def)`, which means the same to both engines. bat's Fortran
-/// (Modern) and Vue Component are definitions written for the Perl reading.
-///
-/// A pattern with a backreference is left as it is: Sublime hands those to
-/// Oniguruma, and there it reads the flag Oniguruma's way too (the same probe).
-///
-/// ### And what free-spacing mode only decorates
-///
-/// Where `x` is on, a `#` comment and a run of whitespace are a separator and
-/// nothing else, and definitions written that way carry their comments and
-/// indentation into the set, the dump and every compile (#481): about an
-/// eighth of all pattern text in Sublime's Packages and `bat`'s definitions.
-/// Each run of them becomes one space, which still separates what it
-/// separated — `\1 0` must not become `\10`. Classes, escapes and `(?#…)`
-/// are left as written.
-fn tidy_regex(regex: String) -> String {
-    if !regex.contains("(?") {
-        return regex;
-    }
-    let mut stripper = Tidier::new(&regex, false);
-    let Some(stripped) = stripper.whole() else {
-        return regex;
-    };
-    let scope = stripper.needed && !stripper.backreference;
-    if !scope {
-        return stripped;
-    }
-    Tidier::new(&stripped, true).whole().unwrap_or(stripped)
-}
-
-struct Tidier<'a> {
-    parser: Parser<'a>,
-    /// Whether isolated flags are scoped on this pass, or only looked for.
-    scope: bool,
-    /// Whether a group had a flag after something and a `|` after the flag.
-    needed: bool,
-    backreference: bool,
-}
-
-impl Tidier<'_> {
-    fn new(regex: &str, scope: bool) -> Tidier<'_> {
-        Tidier {
-            parser: Parser::new(regex.as_bytes()),
-            scope,
-            needed: false,
-            backreference: false,
-        }
-    }
-
-    /// The whole pattern, or `None` where a stray `)` ends the top level before
-    /// the end: a pattern this cannot read is left for the engine to refuse.
-    fn whole(&mut self) -> Option<String> {
-        let out = self.group(false);
-        if self.parser.peek().is_some() {
-            return None;
-        }
-        // Only ever split at ASCII bytes, so what was UTF-8 still is.
-        String::from_utf8(out).ok()
-    }
-
-    /// One group's body, up to its closing `)`, which is left for the caller.
-    /// `extended` is whether `x` is on where it starts.
-    fn group(&mut self, mut extended: bool) -> Vec<u8> {
-        let mut out = Vec::new();
-        // The isolated flags met in this group so far, each as `(?flags`,
-        // and whether one of them followed something in its alternative.
-        let mut flags: Vec<Vec<u8>> = Vec::new();
-        let mut after_content = false;
-        let mut content = false;
-        let mut open = 0;
-        loop {
-            match self.parser.peek() {
-                None | Some(b')') => {
-                    out.extend(std::iter::repeat_n(b')', open));
-                    return out;
-                }
-                Some(b'|') => {
-                    self.parser.next();
-                    out.extend(std::iter::repeat_n(b')', open));
-                    out.push(b'|');
-                    self.needed |= after_content && !flags.is_empty();
-                    if self.scope {
-                        for flag in &flags {
-                            out.extend_from_slice(flag);
-                            out.push(b':');
-                        }
-                        open = flags.len();
-                    }
-                    content = false;
-                }
-                Some(b'\\') => {
-                    self.parser.next();
-                    out.push(b'\\');
-                    if let Some(c) = self.parser.peek() {
-                        self.parser.next();
-                        self.backreference |= (c.is_ascii_digit() && c != b'0') || c == b'k';
-                        out.push(c);
-                    }
-                    content = true;
-                }
-                Some(b'[') => {
-                    let (class, _) = self.parser.parse_character_class();
-                    out.extend(class);
-                    content = true;
-                }
-                Some(c) if extended && (c == b'#' || c.is_ascii_whitespace()) => {
-                    while let Some(c) = self.parser.peek() {
-                        if c == b'#' {
-                            while self.parser.peek().is_some_and(|c| c != b'\n') {
-                                self.parser.next();
-                            }
-                        } else if c.is_ascii_whitespace() {
-                            self.parser.next();
-                        } else {
-                            break;
-                        }
-                    }
-                    out.push(b' ');
-                }
-                Some(b'(') => {
-                    if let Some((flag, on, off)) = self.isolated_flag() {
-                        extended = (extended || on.contains(&b'x')) && !off.contains(&b'x');
-                        after_content |= content;
-                        out.extend_from_slice(&flag);
-                        if self.scope {
-                            out.push(b':');
-                            open += 1;
-                        } else {
-                            out.push(b')');
-                        }
-                        flags.push(flag);
-                    } else {
-                        let inner = self.opening(&mut out, extended);
-                        let body = self.group(inner);
-                        out.extend(body);
-                        if self.parser.peek() == Some(b')') {
-                            self.parser.next();
-                            out.push(b')');
-                        }
-                    }
-                    content = true;
-                }
-                Some(c) => {
-                    self.parser.next();
-                    out.push(c);
-                    content = true;
-                }
-            }
-        }
-    }
-
-    /// At `(`: an isolated flag, consumed, as `(?flags` and the letters it turns
-    /// on and off. Anything else is left where it is.
-    fn isolated_flag(&mut self) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
-        let rest = &self.parser.bytes[self.parser.index..];
-        let letters = rest
-            .get(2..)?
-            .iter()
-            .take_while(|c| c.is_ascii_alphabetic() || **c == b'-')
-            .count();
-        if !rest.starts_with(b"(?") || letters == 0 || rest.get(2 + letters) != Some(&b')') {
-            return None;
-        }
-        let flag = rest[..2 + letters].to_vec();
-        let mut halves = rest[2..2 + letters].split(|c| *c == b'-');
-        let on = halves.next().unwrap_or_default().to_vec();
-        let off = halves.next().unwrap_or_default().to_vec();
-        self.parser.index += 3 + letters;
-        Some((flag, on, off))
-    }
-
-    /// Copies a group's opening — `(`, `(?:`, `(?=`, `(?<name>`, `(?i-x:`, a
-    /// comment whole — and says whether `x` is on inside it.
-    fn opening(&mut self, out: &mut Vec<u8>, extended: bool) -> bool {
-        self.parser.next();
-        out.push(b'(');
-        if self.parser.peek() != Some(b'?') {
-            return extended;
-        }
-        self.parser.next();
-        out.push(b'?');
-        match self.parser.peek() {
-            // A conditional names a group, like a backreference, and is
-            // Oniguruma's in Sublime for the same reason.
-            Some(b'(') => {
-                self.backreference = true;
-                extended
-            }
-            Some(b'#') => {
-                // A comment: up to its `)`, which `group` then finds and copies.
-                while let Some(c) = self.parser.peek() {
-                    if c == b')' {
-                        break;
-                    }
-                    self.parser.next();
-                    out.push(c);
-                }
-                extended
-            }
-            Some(b'<') | Some(b'\'') => {
-                let close = if self.parser.peek() == Some(b'<') {
-                    b'>'
-                } else {
-                    b'\''
-                };
-                self.parser.next();
-                out.push(self.parser.bytes[self.parser.index - 1]);
-                if matches!(self.parser.peek(), Some(b'=') | Some(b'!')) {
-                    self.parser.next();
-                    out.push(self.parser.bytes[self.parser.index - 1]);
-                    return extended;
-                }
-                while let Some(c) = self.parser.peek() {
-                    self.parser.next();
-                    out.push(c);
-                    if c == close {
-                        break;
-                    }
-                }
-                extended
-            }
-            _ => {
-                let mut on = true;
-                let mut inner = extended;
-                while let Some(c) = self.parser.peek() {
-                    if c == b'-' {
-                        on = false;
-                    } else if c.is_ascii_alphabetic() {
-                        if c == b'x' {
-                            inner = on;
-                        }
-                    } else {
-                        break;
-                    }
-                    self.parser.next();
-                    out.push(c);
-                }
-                // `:`, `=`, `!` or `>`: what kind of group it is.
-                if let Some(c) = self.parser.peek() {
-                    if c != b')' {
-                        self.parser.next();
-                        out.push(c);
-                    }
-                }
-                inner
-            }
-        }
-    }
-}
-
-/// In fancy-regex, POSIX character classes only match ASCII characters.
-///
-/// Sublime's syntaxes expect them to match Unicode characters as well, so transform them to
-/// corresponding Unicode character classes.
-fn replace_posix_char_classes(regex: String) -> String {
-    regex
-        .replace("[:alpha:]", r"\p{L}")
-        .replace("[:alnum:]", r"\p{L}\p{N}")
-        .replace("[:lower:]", r"\p{Ll}")
-        .replace("[:upper:]", r"\p{Lu}")
-        .replace("[:digit:]", r"\p{Nd}")
-}
-
-/// Some of the regexes include `$` and expect it to match end of line,
-/// e.g. *before* the `\n` in `test\n`.
-///
-/// In fancy-regex, `$` means end of text by default, so that would
-/// match *after* `\n`. Using `(?m:$)` instead means it matches end of line.
-///
-/// Note that we don't want to add a `(?m)` in the beginning to change the
-/// whole regex because that would also change the meaning of `^`. In
-/// fancy-regex, that also matches at the end of e.g. `test\n` which is
-/// different from onig. It would also change `.` to match more.
-fn regex_for_newlines(regex: String) -> String {
-    if !regex.contains('$') {
-        return regex;
-    }
-
-    let rewriter = RegexRewriterForNewlines {
-        parser: Parser::new(regex.as_bytes()),
-    };
-    rewriter.rewrite()
-}
-
-struct RegexRewriterForNewlines<'a> {
-    parser: Parser<'a>,
-}
-
-impl RegexRewriterForNewlines<'_> {
-    fn rewrite(mut self) -> String {
-        let mut result = Vec::new();
-
-        while let Some(c) = self.parser.peek() {
-            match c {
-                b'$' => {
-                    self.parser.next();
-                    result.extend_from_slice(br"(?m:$)");
-                }
-                b'\\' => {
-                    self.parser.next();
-                    result.push(c);
-                    if let Some(c2) = self.parser.peek() {
-                        self.parser.next();
-                        result.push(c2);
-                    }
-                }
-                b'[' => {
-                    let (mut content, _) = self.parser.parse_character_class();
-                    result.append(&mut content);
-                }
-                _ => {
-                    self.parser.next();
-                    result.push(c);
-                }
-            }
-        }
-        String::from_utf8(result).unwrap()
-    }
-}
-
-/// Rewrite a regex that matches `\n` to one that matches `$` (end of line) instead.
-/// That allows the regex to be used to match lines that don't include a trailing newline character.
-///
-/// The reason we're doing this is because the regexes in the syntax definitions assume that the
-/// lines that are being matched on include a trailing newline.
-///
-/// Note that the rewrite is just an approximation and there's a couple of cases it can not handle,
-/// due to `$` being an anchor whereas `\n` matches a character.
-fn regex_for_no_newlines(regex: String) -> String {
-    if !regex.contains(r"\n") {
-        return regex;
-    }
-
-    // A special fix to rewrite a pattern from the `Rd` syntax that the RegexRewriter can not
-    // handle properly.
-    let regex = regex.replace("(?:\\n)?", "(?:$|)");
-
-    let rewriter = RegexRewriterForNoNewlines {
-        parser: Parser::new(regex.as_bytes()),
-    };
-    rewriter.rewrite()
-}
-
-struct RegexRewriterForNoNewlines<'a> {
-    parser: Parser<'a>,
-}
-
-impl RegexRewriterForNoNewlines<'_> {
-    fn rewrite(mut self) -> String {
-        let mut result = Vec::new();
-        while let Some(c) = self.parser.peek() {
-            match c {
-                b'\\' => {
-                    self.parser.next();
-                    if let Some(c2) = self.parser.peek() {
-                        self.parser.next();
-                        // Replacing `\n` with `$` in `\n?` or `\n+` would make parsing later fail
-                        // with "target of repeat operator is invalid"
-                        let c3 = self.parser.peek();
-                        if c2 == b'n' && c3 != Some(b'?') && c3 != Some(b'+') && c3 != Some(b'*') {
-                            result.extend_from_slice(b"$");
-                        } else {
-                            result.push(c);
-                            result.push(c2);
-                        }
-                    } else {
-                        result.push(c);
-                    }
-                }
-                b'[' => {
-                    let (mut content, matches_newline) = self.parser.parse_character_class();
-                    if matches_newline && self.parser.peek() != Some(b'?') {
-                        result.extend_from_slice(b"(?:");
-                        result.append(&mut content);
-                        result.extend_from_slice(br"|$)");
-                    } else {
-                        result.append(&mut content);
-                    }
-                }
-                _ => {
-                    self.parser.next();
-                    result.push(c);
-                }
-            }
-        }
-        String::from_utf8(result).unwrap()
     }
 }
 
@@ -1404,84 +935,10 @@ impl ConsumingCaptureIndexParser<'_> {
     }
 }
 
-struct Parser<'a> {
-    bytes: &'a [u8],
-    index: usize,
-}
-
-impl Parser<'_> {
-    fn new(bytes: &[u8]) -> Parser<'_> {
-        Parser { bytes, index: 0 }
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.index).copied()
-    }
-
-    fn next(&mut self) {
-        self.index += 1;
-    }
-
-    fn parse_character_class(&mut self) -> (Vec<u8>, bool) {
-        let mut content = Vec::new();
-        let mut negated = false;
-        let mut nesting = 0;
-        let mut matches_newline = false;
-
-        self.next();
-        content.push(b'[');
-        if let Some(b'^') = self.peek() {
-            self.next();
-            content.push(b'^');
-            negated = true;
-        }
-
-        // An unescaped `]` is allowed after `[` or `[^` and doesn't mean the end of the class.
-        if let Some(b']') = self.peek() {
-            self.next();
-            content.push(b']');
-        }
-
-        while let Some(c) = self.peek() {
-            match c {
-                b'\\' => {
-                    self.next();
-                    content.push(c);
-                    if let Some(c2) = self.peek() {
-                        self.next();
-                        if c2 == b'n' && !negated && nesting == 0 {
-                            matches_newline = true;
-                        }
-                        content.push(c2);
-                    }
-                }
-                b'[' => {
-                    self.next();
-                    content.push(b'[');
-                    nesting += 1;
-                }
-                b']' => {
-                    self.next();
-                    content.push(b']');
-                    if nesting == 0 {
-                        break;
-                    }
-                    nesting -= 1;
-                }
-                _ => {
-                    self.next();
-                    content.push(c);
-                }
-            }
-        }
-
-        (content, matches_newline)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parsing::rewrite::*;
     use crate::parsing::Scope;
 
     #[test]
