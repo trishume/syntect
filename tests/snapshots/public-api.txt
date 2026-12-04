@@ -1260,7 +1260,7 @@ pub syntect::parsing::SyntaxReference::name: alloc::string::String
 pub syntect::parsing::SyntaxReference::scope: syntect::parsing::Scope
 pub syntect::parsing::SyntaxReference::version: u32
 impl syntect::parsing::SyntaxReference
-pub fn syntect::parsing::SyntaxReference::variables(&self) -> core::result::Result<&std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>, syntect::parsing::ParsingError>
+pub fn syntect::parsing::SyntaxReference::variables(&self) -> core::result::Result<std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>, syntect::parsing::ParsingError>
 impl core::clone::Clone for syntect::parsing::SyntaxReference
 pub fn syntect::parsing::SyntaxReference::clone(&self) -> syntect::parsing::SyntaxReference
 impl core::fmt::Debug for syntect::parsing::SyntaxReference

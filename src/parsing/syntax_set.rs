@@ -283,7 +283,7 @@ fn default_syntax_version() -> u32 {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct LazyContexts {
     /// Packed with the patterns, which are their only reader: a syntax never
-    /// opened never pays for them (#482).
+    /// opened never pays for them (#482). Empty once unpacked.
     #[serde(serialize_with = "ordered_map")]
     pub(crate) variables: HashMap<String, String>,
     #[serde(serialize_with = "ordered_map")]
@@ -739,10 +739,20 @@ impl SyntaxSet {
 }
 
 impl SyntaxReference {
-    /// The syntax's `variables`, its parents' merged in. They are packed with
-    /// its contexts, so asking for them unpacks those.
-    pub fn variables(&self) -> Result<&HashMap<String, String>, ParsingError> {
-        Ok(&self.lazy_contexts()?.variables)
+    /// The syntax's `variables`, its parents' merged in, read from its packed
+    /// contexts each time: unpacked contexts let them go once their patterns are made.
+    pub fn variables(&self) -> Result<HashMap<String, String>, ParsingError> {
+        /// The first field of [`LazyContexts`], read without the rest.
+        #[derive(Deserialize)]
+        struct Variables {
+            variables: HashMap<String, String>,
+        }
+        let corrupt = |err: String| ParsingError::CorruptLazyContexts(err);
+        let plain = crate::dumps::decompress(&self.serialized_lazy_contexts)
+            .map_err(|err| corrupt(err.to_string()))?;
+        let packed: Variables =
+            crate::dumps::from_uncompressed_data(&plain).map_err(|err| corrupt(err.to_string()))?;
+        Ok(packed.variables)
     }
 
     pub(crate) fn context_ids(&self) -> Result<&HashMap<String, ContextId>, ParsingError> {
@@ -836,6 +846,9 @@ impl LazyContexts {
                 *raw = Some(as_written);
             }
         });
+        if !keep_written {
+            lazy.variables = HashMap::new();
+        }
         match (failed, written.next()) {
             (Some(err), _) => Err(corrupt(err)),
             (None, Some(_)) => Err(corrupt("more packed patterns than regexes".into())),
