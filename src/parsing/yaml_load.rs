@@ -207,10 +207,16 @@ impl SyntaxDefinition {
             file_extensions,
             // TODO maybe cache a compiled version of this Regex
             // Compiled here like every other regex, since the first-line
-            // lookup compiles it with `expect` (#564).
+            // lookup compiles it with `expect` (#564). A child of `extends`
+            // keeps it as written, like its patterns: it may name its parent's
+            // variables, which it does not have yet, and `re_resolve_all_regexes`
+            // makes it once they are merged.
             first_line_match: get_key(h, "first_line_match", |x| x.as_str())
                 .ok()
                 .map(|s| {
+                    if state.defer_regex_validation {
+                        return Ok(s.to_owned());
+                    }
                     let regex = Self::resolve_variables(s, &state)?;
                     Self::try_compile_regex(&regex)?;
                     Ok::<_, ParseSyntaxError>(regex)
@@ -782,13 +788,26 @@ pub(crate) fn filter_captures_to_consuming_groups(syntax: &mut SyntaxDefinition)
     }
 }
 
-/// Re-resolve all regexes in a SyntaxDefinition that have a stored raw_regex_str.
-/// This is used after merging variables during extends resolution.
+/// Re-resolve all regexes in a SyntaxDefinition that have a stored raw_regex_str,
+/// and its `first_line_match`. This is used after merging variables during
+/// extends resolution.
 pub(crate) fn re_resolve_all_regexes(
     syntax: &mut SyntaxDefinition,
     lines_include_newline: bool,
     validated: &mut HashSet<String>,
 ) -> Result<(), ParseSyntaxError> {
+    // Kept as written at load, for want of the parent's variables. Without
+    // them TypeScript's `^\#! .* {{shebang_language}}` was `^\#! .*`, and
+    // claimed every shebang line there is.
+    if let Some(raw) = syntax.first_line_match.take() {
+        let regex = rewrite::expand_variables(
+            &raw,
+            &|name| syntax.variables.get(name).map(String::as_str),
+            &mut Vec::new(),
+        )?;
+        validate_once(&regex, validated)?;
+        syntax.first_line_match = Some(regex);
+    }
     for context in syntax.contexts.values_mut() {
         for pattern in &mut context.patterns {
             if let Pattern::Match(ref mut match_pat) = pattern {

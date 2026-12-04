@@ -1902,6 +1902,51 @@ contexts:
     }
 
     #[test]
+    fn a_first_line_match_reads_the_variables_it_inherits() {
+        // TypeScript's shape in Packages: the child's first line names a
+        // variable only its parent declares.
+        let parent = r#"
+name: ParentLang
+scope: source.parent
+file_extensions: [parent]
+variables:
+  shebang_language: \bparentlang\b
+contexts:
+  main: []
+"#;
+        let child = r#"
+name: ChildLang
+scope: source.child
+file_extensions: [child]
+extends: ParentLang.sublime-syntax
+first_line_match: '(?x: ^ \#! .* {{shebang_language}} )'
+contexts:
+  main: []
+"#;
+        let mut builder = SyntaxSetBuilder::new();
+        builder.add(SyntaxDefinition::load_from_str(parent, true, Some("ParentLang")).unwrap());
+        builder.add(SyntaxDefinition::load_from_str(child, true, Some("ChildLang")).unwrap());
+        builder
+            .path_syntaxes
+            .push(("Packages/Test/ParentLang.sublime-syntax".into(), 0));
+        builder
+            .path_syntaxes
+            .push(("Packages/Test/ChildLang.sublime-syntax".into(), 1));
+        let set = builder.build();
+        let child = set.find_syntax_by_name("ChildLang").unwrap();
+        assert_eq!(
+            child.first_line_match.as_deref(),
+            Some("(?x: ^ \\#! .* \\bparentlang\\b )")
+        );
+        assert_eq!(
+            set.find_syntax_by_first_line("#!/usr/bin/env parentlang")
+                .map(|s| s.name.as_str()),
+            Some("ChildLang")
+        );
+        assert!(set.find_syntax_by_first_line("#!/bin/bash").is_none());
+    }
+
+    #[test]
     fn can_load() {
         let mut builder = testdata::PACKAGES_SYN_SET.to_owned().into_builder();
 
