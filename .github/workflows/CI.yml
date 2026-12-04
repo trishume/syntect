@@ -125,3 +125,11 @@ jobs:
     - name: Check feature powerset
       run: |
         cargo hack --feature-powerset --depth=2 --features=regex-fancy --exclude-features=regex-onig,default,default-onig check
+    # And that the tests, examples and doc examples do: each says what it needs,
+    # and a new one that does not breaks the sets without it.
+    - name: Build tests across the feature powerset
+      run: |
+        cargo hack --feature-powerset --depth=2 --features=regex-fancy --exclude-features=regex-onig,default,default-onig test --no-run
+    - name: Doc tests across the feature powerset
+      run: |
+        cargo hack --feature-powerset --depth=2 --features=regex-fancy --exclude-features=regex-onig,default,default-onig test --doc
