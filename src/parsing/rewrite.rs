@@ -6,6 +6,7 @@
 //! were packed as written (see `LazyContexts`), which is why it is here rather
 //! than behind `yaml-load`: a set read from a dump has to be able to do it.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
 
 /// A variable that names itself, directly or through others.
@@ -44,13 +45,15 @@ pub(crate) fn resolve(
 }
 
 /// A syntax's variables, each expanded once however many patterns name it.
-pub(crate) struct Expanded<'a> {
-    variables: &'a HashMap<String, String>,
-    done: HashMap<&'a str, String>,
+/// Borrowed while a definition loads; owned by a syntax unpacked a context at a time.
+#[derive(Clone, Debug)]
+pub(crate) struct Expanded<V> {
+    variables: V,
+    done: HashMap<String, String>,
 }
 
-impl<'a> Expanded<'a> {
-    pub(crate) fn new(variables: &'a HashMap<String, String>) -> Self {
+impl<V: Borrow<HashMap<String, String>>> Expanded<V> {
+    pub(crate) fn new(variables: V) -> Self {
         Expanded {
             variables,
             done: HashMap::new(),
@@ -63,40 +66,55 @@ impl<'a> Expanded<'a> {
         raw: &str,
         lines_include_newline: bool,
     ) -> Result<String, VariableCycle> {
-        let regex = self.expand(raw, &mut Vec::new())?;
+        let regex = expand(
+            self.variables.borrow(),
+            &mut self.done,
+            raw,
+            &mut Vec::new(),
+        )?;
         Ok(finish(regex, lines_include_newline))
     }
 
     /// `raw` with each `{{name}}` replaced, and nothing else done to it.
     #[cfg(feature = "yaml-load")]
     pub(crate) fn expand_variables(&mut self, raw: &str) -> Result<String, VariableCycle> {
-        self.expand(raw, &mut Vec::new())
+        expand(
+            self.variables.borrow(),
+            &mut self.done,
+            raw,
+            &mut Vec::new(),
+        )
     }
+}
 
-    /// A name already being expanded is a cycle.
-    fn expand(&mut self, raw: &str, stack: &mut Vec<String>) -> Result<String, VariableCycle> {
-        let mut result = String::new();
-        let mut index = 0;
-        while let Some(((begin, end), (name_begin, name_end))) = next_variable(raw, index) {
-            result.push_str(&raw[index..begin]);
-            let var_name = &raw[name_begin..name_end];
-            if let Some(known) = self.done.get(var_name) {
-                result.push_str(known);
-            } else if let Some((name, value)) = self.variables.get_key_value(var_name) {
-                if stack.iter().any(|seen| seen == var_name) {
-                    return Err(VariableCycle(var_name.to_owned()));
-                }
-                stack.push(var_name.to_owned());
-                let expanded = self.expand(value, stack)?;
-                stack.pop();
-                result.push_str(&expanded);
-                self.done.insert(name, expanded);
+/// A name already being expanded is a cycle.
+fn expand(
+    variables: &HashMap<String, String>,
+    done: &mut HashMap<String, String>,
+    raw: &str,
+    stack: &mut Vec<String>,
+) -> Result<String, VariableCycle> {
+    let mut result = String::new();
+    let mut index = 0;
+    while let Some(((begin, end), (name_begin, name_end))) = next_variable(raw, index) {
+        result.push_str(&raw[index..begin]);
+        let var_name = &raw[name_begin..name_end];
+        if let Some(known) = done.get(var_name) {
+            result.push_str(known);
+        } else if let Some((name, value)) = variables.get_key_value(var_name) {
+            if stack.iter().any(|seen| seen == var_name) {
+                return Err(VariableCycle(var_name.to_owned()));
             }
-            index = end;
+            stack.push(var_name.to_owned());
+            let expanded = expand(variables, done, value, stack)?;
+            stack.pop();
+            result.push_str(&expanded);
+            done.insert(name.clone(), expanded);
         }
-        result.push_str(&raw[index..]);
-        Ok(result)
+        index = end;
     }
+    result.push_str(&raw[index..]);
+    Ok(result)
 }
 
 /// Everything [`resolve`] does after expanding the variables.

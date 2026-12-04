@@ -732,7 +732,7 @@ impl SyntaxDefinition {
 /// Applies the full pipeline: resolve_variables → replace_posix → tidy → newlines → try_compile.
 pub(crate) fn re_resolve_regex(
     raw: &str,
-    variables: &mut rewrite::Expanded<'_>,
+    variables: &mut rewrite::Expanded<&HashMap<String, String>>,
     lines_include_newline: bool,
     validated: &mut HashSet<String>,
 ) -> Result<String, ParseSyntaxError> {

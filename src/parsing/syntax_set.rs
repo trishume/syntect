@@ -20,7 +20,7 @@ use std::path::Path;
 use super::regex::Regex;
 use crate::parsing::syntax_definition::ContextId;
 use serde_derive::{Deserialize, Serialize};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// A syntax set holds multiple syntaxes that have been linked together.
 ///
@@ -274,34 +274,164 @@ fn default_syntax_version() -> u32 {
     1
 }
 
-/// The lazy-loaded parts of a [`SyntaxReference`].
+/// What a syntax packs ahead of its contexts: all a parse needs to start,
+/// and to find and remake any one context without reading the others.
 ///
 /// Packed, a pattern is kept as it was written wherever that is enough to make
-/// it again — from the syntax's variables, which are packed beside it — and
+/// it again — from the syntax's variables, which are packed here — and
 /// the pattern itself holds an empty string until it is unpacked. A definition repeats its variables' text in pattern after
 /// pattern, so this is about a tenth of a set's packed contexts (#541).
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct LazyContexts {
+///
+/// The packed bytes are this header's length, as a little-endian `u32`, the
+/// header, each context as a [`PackedContext`] in index order, and a [`Tail`].
+#[derive(Serialize, Deserialize)]
+struct Head {
     /// Packed with the patterns, which are their only reader: a syntax never
-    /// opened never pays for them (#482). Empty once unpacked.
+    /// opened never pays for them (#482).
     #[serde(serialize_with = "ordered_map")]
-    pub(crate) variables: HashMap<String, String>,
-    /// Each context's name, by index: read only to take the set apart again,
-    /// so empty once unpacked.
-    names: Vec<String>,
+    variables: HashMap<String, String>,
     /// The two contexts a parse asks for by name: where it starts, and the
     /// `main` a file is in.
     start: Option<ContextId>,
     file_main: Option<ContextId>,
-    pub(crate) contexts: Vec<Context>,
-    /// One entry per regex, in [`each_regex`] order: the pattern as written,
-    /// or `None` where the pattern holds its own text. Empty once unpacked.
-    as_written: Vec<Option<Box<str>>>,
-    /// The references to other syntaxes linking replaced, as they were
-    /// written, so a merge can link them again. Empty once unpacked.
-    written: Vec<(Site, ContextReference)>,
     /// The newline mode the patterns are made for.
     lines_include_newline: bool,
+    /// How many bytes each context packs to, by index.
+    lengths: Vec<u32>,
+}
+
+/// A context, and for each regex it holds, in [`each_regex`] order, the
+/// pattern as written, or `None` where the pattern holds its own text.
+type PackedContext = (Context, Vec<Option<Box<str>>>);
+
+/// What only taking the set apart to build another reads.
+#[derive(Serialize, Deserialize)]
+struct Tail {
+    /// Each context's name, by index.
+    names: Vec<String>,
+    /// The references to other syntaxes linking replaced, as they were
+    /// written, so a merge can link them again.
+    written: Vec<(Site, ContextReference)>,
+}
+
+/// The packed bytes, taken apart without unpacking any context.
+struct Layout<'a> {
+    head: Head,
+    /// Where each context's bytes start in `contexts`, and one past the last.
+    bounds: Vec<u32>,
+    contexts: &'a [u8],
+    tail: &'a [u8],
+}
+
+impl<'a> Layout<'a> {
+    fn of(plain: &'a [u8]) -> Result<Layout<'a>, ParsingError> {
+        let corrupt = |err: String| ParsingError::CorruptLazyContexts(err);
+        let head_len = plain
+            .first_chunk::<4>()
+            .map(|len| u32::from_le_bytes(*len) as usize)
+            .ok_or_else(|| corrupt("no header length".into()))?;
+        let head_bytes = plain
+            .get(4..4 + head_len)
+            .ok_or_else(|| corrupt("a header past the end".into()))?;
+        let head: Head = crate::dumps::from_uncompressed_data(head_bytes)
+            .map_err(|err| corrupt(err.to_string()))?;
+        let mut bounds = Vec::with_capacity(head.lengths.len() + 1);
+        let mut at = 0u32;
+        bounds.push(at);
+        for length in &head.lengths {
+            at = at
+                .checked_add(*length)
+                .ok_or_else(|| corrupt("contexts past the end".into()))?;
+            bounds.push(at);
+        }
+        let rest = &plain[4 + head_len..];
+        if at as usize > rest.len() {
+            return Err(corrupt("contexts past the end".into()));
+        }
+        let (contexts, tail) = rest.split_at(at as usize);
+        Ok(Layout {
+            head,
+            bounds,
+            contexts,
+            tail,
+        })
+    }
+
+    fn context(&self, index: usize) -> Result<PackedContext, ParsingError> {
+        packed_context(self.contexts, &self.bounds, index)
+    }
+
+    fn tail(&self) -> Result<Tail, ParsingError> {
+        crate::dumps::from_uncompressed_data(self.tail)
+            .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))
+    }
+}
+
+/// Context `index` of the bytes `bounds` cuts `contexts` into.
+fn packed_context(
+    contexts: &[u8],
+    bounds: &[u32],
+    index: usize,
+) -> Result<PackedContext, ParsingError> {
+    let corrupt = |err: String| ParsingError::CorruptLazyContexts(err);
+    let bytes = match (bounds.get(index), bounds.get(index + 1)) {
+        (Some(&start), Some(&end)) => contexts.get(start as usize..end as usize),
+        _ => None,
+    }
+    .ok_or_else(|| corrupt(format!("no context {index}")))?;
+    crate::dumps::from_uncompressed_data(bytes).map_err(|err| corrupt(err.to_string()))
+}
+
+/// The lazy-loaded parts of a [`SyntaxReference`]: its packed bytes
+/// decompressed, and each context unpacked the first time a parse reaches it.
+/// A file reaches a fraction of its syntax's contexts, and of those it embeds.
+#[derive(Debug)]
+pub(crate) struct LazyContexts {
+    start: Option<ContextId>,
+    file_main: Option<ContextId>,
+    /// Inline rather than boxed: a box apiece cost the parse its locality.
+    pub(crate) contexts: Box<[OnceLock<Context>]>,
+    /// Locked while a context is unpacked, so one thread makes it. `None` once
+    /// every context is, which lets go of the packed bytes.
+    pending: Mutex<Option<Pending>>,
+}
+
+/// What unpacking the contexts not yet reached reads.
+#[derive(Clone, Debug)]
+struct Pending {
+    /// The packed contexts, decompressed.
+    packed: Box<[u8]>,
+    /// Where each context's bytes start in `packed`, and one past the last.
+    bounds: Box<[u32]>,
+    /// How many contexts are still packed.
+    left: usize,
+    /// Kept, so each variable is expanded once however many contexts name it.
+    expanded: crate::parsing::rewrite::Expanded<HashMap<String, String>>,
+    /// Each pattern made so far, by what it was written as: a syntax writes
+    /// many of its patterns in more than one context.
+    made: HashMap<Box<str>, Regex>,
+    lines_include_newline: bool,
+}
+
+impl Clone for LazyContexts {
+    fn clone(&self) -> Self {
+        // Under the lock, so the contexts and what is left to unpack agree.
+        let pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        LazyContexts {
+            start: self.start,
+            file_main: self.file_main,
+            contexts: self.contexts.clone(),
+            pending: Mutex::new(pending.clone()),
+        }
+    }
+}
+
+/// A syntax's contexts unpacked all at once, with what only a merge reads.
+struct Unpacked {
+    variables: HashMap<String, String>,
+    names: Vec<String>,
+    contexts: Vec<Context>,
+    written: Vec<(Site, ContextReference)>,
 }
 
 /// Every regex the contexts hold, and the pattern each was written as where it
@@ -624,17 +754,21 @@ impl SyntaxSet {
             .syntaxes
             .get(context_id.syntax_index())
             .ok_or(ParsingError::MissingContext(*context_id))?;
-        syntax
-            .contexts()?
-            .get(context_id.context_index())
-            .ok_or(ParsingError::MissingContext(*context_id))
+        let lazy = syntax.lazy_contexts()?;
+        let index = context_id.context_index();
+        match lazy.contexts.get(index).map(OnceLock::get) {
+            Some(Some(context)) => Ok(context),
+            Some(None) => lazy.unpack_context(index),
+            None => Err(ParsingError::MissingContext(*context_id)),
+        }
     }
 
-    /// Whether the syntax at `index` in [`syntaxes`](Self::syntaxes) holds its
-    /// unpacked contexts: linked contexts and the regexes compiled from them.
+    /// Whether the syntax at `index` in [`syntaxes`](Self::syntaxes) has been
+    /// opened to parse with: its contexts decompressed, each unpacked —
+    /// linked, its patterns made — the first time a parse reaches it.
     ///
     /// A syntax holds only its serialized contexts until the first parse
-    /// with it, and keeps the unpacked ones from then on.
+    /// with it, and keeps what it unpacked from then on.
     /// Returns `false` for an index past the end.
     pub fn is_materialized(&self, index: usize) -> bool {
         self.syntaxes
@@ -672,6 +806,22 @@ impl SyntaxSet {
             .iter_mut()
             .filter_map(|syntax| syntax.lazy_contexts.take())
             .count()
+    }
+
+    /// Unpacks every context of the syntax at `index` that no parse has
+    /// reached yet, and lets go of the packed bytes they were read from.
+    ///
+    /// A parse unpacks a syntax's contexts one at a time as it reaches them, so
+    /// a language's first colours wait only for those its first lines need; until
+    /// the last is unpacked, the syntax also holds its packed contexts
+    /// decompressed. Call this once the first colours are up — from another
+    /// thread, if need be — to trade the rest of the unpacking for that memory.
+    /// An index past the end does nothing.
+    pub fn materialize(&self, index: usize) -> Result<(), ParsingError> {
+        match self.syntaxes.get(index) {
+            Some(syntax) => syntax.contexts().map(drop),
+            None => Ok(()),
+        }
     }
 
     fn first_line_cache(&self) -> &FirstLineCache {
@@ -745,19 +895,11 @@ impl SyntaxSet {
 
 impl SyntaxReference {
     /// The syntax's `variables`, its parents' merged in, read from its packed
-    /// contexts each time: unpacked contexts let them go once their patterns are made.
+    /// contexts each time: a syntax unpacked keeps them only to make its patterns.
     pub fn variables(&self) -> Result<HashMap<String, String>, ParsingError> {
-        /// The first field of [`LazyContexts`], read without the rest.
-        #[derive(Deserialize)]
-        struct Variables {
-            variables: HashMap<String, String>,
-        }
-        let corrupt = |err: String| ParsingError::CorruptLazyContexts(err);
         let plain = crate::dumps::decompress(&self.serialized_lazy_contexts)
-            .map_err(|err| corrupt(err.to_string()))?;
-        let packed: Variables =
-            crate::dumps::from_uncompressed_data(&plain).map_err(|err| corrupt(err.to_string()))?;
-        Ok(packed.variables)
+            .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))?;
+        Ok(Layout::of(&plain)?.head.variables)
     }
 
     /// The context a parse with this syntax starts in.
@@ -773,9 +915,12 @@ impl SyntaxReference {
     /// Every context by name, read from the packed contexts.
     #[cfg(test)]
     pub(crate) fn context_ids(&self) -> Result<HashMap<String, ContextId>, ParsingError> {
-        let lazy = LazyContexts::unpack(&self.serialized_lazy_contexts, true)?;
-        let syntax_index = lazy.start.map_or(0, ContextId::syntax_index);
-        Ok(lazy
+        let plain = crate::dumps::decompress(&self.serialized_lazy_contexts)
+            .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))?;
+        let layout = Layout::of(&plain)?;
+        let syntax_index = layout.head.start.map_or(0, ContextId::syntax_index);
+        Ok(layout
+            .tail()?
             .names
             .into_iter()
             .enumerate()
@@ -783,15 +928,30 @@ impl SyntaxReference {
             .collect())
     }
 
-    fn contexts(&self) -> Result<&[Context], ParsingError> {
-        Ok(self.lazy_contexts()?.contexts.as_slice())
+    /// Every context, each unpacked if it was not yet.
+    fn contexts(&self) -> Result<Vec<&Context>, ParsingError> {
+        let lazy = self.lazy_contexts()?;
+        (0..lazy.contexts.len())
+            .map(|index| match lazy.contexts[index].get() {
+                Some(context) => Ok(context),
+                None => lazy.unpack_context(index),
+            })
+            .collect()
     }
 
+    #[inline(always)]
     fn lazy_contexts(&self) -> Result<&LazyContexts, ParsingError> {
-        if let Some(contexts) = self.lazy_contexts.get() {
-            return Ok(contexts);
+        match self.lazy_contexts.get() {
+            Some(contexts) => Ok(contexts),
+            None => self.open(),
         }
-        let parsed = LazyContexts::unpack(&self.serialized_lazy_contexts, false)?;
+    }
+
+    /// Out of line, so every lookup a parse inlines stays small.
+    #[cold]
+    #[inline(never)]
+    fn open(&self) -> Result<&LazyContexts, ParsingError> {
+        let parsed = LazyContexts::open(&self.serialized_lazy_contexts)?;
         // Another thread may have stored the same bytes first.
         let _ = self.lazy_contexts.set(parsed);
         self.lazy_contexts.get().ok_or_else(|| {
@@ -806,24 +966,31 @@ impl LazyContexts {
     /// is checked here, pattern by pattern, rather than assumed.
     fn pack(
         context_ids: HashMap<String, ContextId>,
-        mut contexts: Vec<Context>,
+        contexts: Vec<Context>,
         variables: HashMap<String, String>,
         written: Vec<(Site, ContextReference)>,
         lines_include_newline: bool,
     ) -> Vec<u8> {
-        let mut as_written = Vec::new();
         let mut expanded = crate::parsing::rewrite::Expanded::new(&variables);
-        each_regex(&mut contexts, |regex| {
-            let raw = regex.as_written();
-            let remade = raw.and_then(|raw| expanded.resolve(raw, lines_include_newline).ok());
-            if remade.as_deref() == Some(regex.regex_str()) {
-                as_written.push(raw.map(Box::from));
-                *regex = Regex::new(String::new());
-            } else {
-                as_written.push(None);
-            }
-        });
-        let mut names = vec![String::new(); contexts.len()];
+        let mut lengths = Vec::with_capacity(contexts.len());
+        let mut packed = Vec::new();
+        for mut context in contexts {
+            let mut as_written: Vec<Option<Box<str>>> = Vec::new();
+            each_regex(std::slice::from_mut(&mut context), |regex| {
+                let raw = regex.as_written();
+                let remade = raw.and_then(|raw| expanded.resolve(raw, lines_include_newline).ok());
+                if remade.as_deref() == Some(regex.regex_str()) {
+                    as_written.push(raw.map(Box::from));
+                    *regex = Regex::new(String::new());
+                } else {
+                    as_written.push(None);
+                }
+            });
+            let bytes = crate::dumps::plain_binary(&(&context, &as_written));
+            lengths.push(u32::try_from(bytes.len()).expect("a context packs to under 4 GiB"));
+            packed.extend_from_slice(&bytes);
+        }
+        let mut names = vec![String::new(); lengths.len()];
         let (start, file_main) = (
             context_ids.get("__start").copied(),
             context_ids.get("__main").copied(),
@@ -831,71 +998,151 @@ impl LazyContexts {
         for (name, id) in context_ids {
             names[id.context_index()] = name;
         }
-        crate::dumps::plain_binary(&LazyContexts {
+        let head = crate::dumps::plain_binary(&Head {
             variables,
-            names,
             start,
             file_main,
-            contexts,
-            as_written,
-            written,
             lines_include_newline,
+            lengths,
+        });
+        let tail = crate::dumps::plain_binary(&Tail { names, written });
+        let head_len = u32::try_from(head.len()).expect("a header packs to under 4 GiB");
+        let mut plain = Vec::with_capacity(4 + head.len() + packed.len() + tail.len());
+        plain.extend_from_slice(&head_len.to_le_bytes());
+        plain.extend_from_slice(&head);
+        plain.extend_from_slice(&packed);
+        plain.extend_from_slice(&tail);
+        plain
+    }
+
+    /// Decompresses what [`pack`](Self::pack) made and reads its header,
+    /// leaving every context packed.
+    fn open(data: &[u8]) -> Result<LazyContexts, ParsingError> {
+        let plain = crate::dumps::decompress(data)
+            .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))?;
+        let Layout {
+            head,
+            bounds,
+            contexts,
+            ..
+        } = Layout::of(&plain)?;
+        let left = head.lengths.len();
+        Ok(LazyContexts {
+            start: head.start,
+            file_main: head.file_main,
+            contexts: (0..left).map(|_| OnceLock::new()).collect(),
+            pending: Mutex::new((left > 0).then(|| Pending {
+                packed: contexts.into(),
+                bounds: bounds.into_boxed_slice(),
+                left,
+                expanded: crate::parsing::rewrite::Expanded::new(head.variables),
+                made: HashMap::new(),
+                lines_include_newline: head.lines_include_newline,
+            })),
         })
     }
 
-    /// Unpacks what [`pack`](Self::pack) made, with the syntax's `variables`.
-    /// `keep_written` leaves each pattern knowing how it was written, and the
-    /// references linking replaced, which only a set being taken apart to
-    /// build another needs.
-    fn unpack(data: &[u8], keep_written: bool) -> Result<LazyContexts, ParsingError> {
-        let plain = crate::dumps::decompress(data)
-            .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))?;
-        Self::unpack_plain(&plain, keep_written)
-    }
-
-    /// The same, from the bytes before compression.
-    fn unpack_plain(plain: &[u8], keep_written: bool) -> Result<LazyContexts, ParsingError> {
+    /// The context at `index`, the first time it is asked for: read from the
+    /// packed bytes and its patterns made. Cold, so the lookup stays small.
+    #[cold]
+    #[inline(never)]
+    fn unpack_context(&self, index: usize) -> Result<&Context, ParsingError> {
         let corrupt = |err: String| ParsingError::CorruptLazyContexts(err);
-        let mut lazy: LazyContexts =
-            crate::dumps::from_uncompressed_data(plain).map_err(|err| corrupt(err.to_string()))?;
-        if !keep_written {
-            lazy.written = Vec::new();
+        let cell = self
+            .contexts
+            .get(index)
+            .ok_or_else(|| corrupt(format!("no context {index}")))?;
+        // A panic while unpacking leaves the cell empty and the count as it was.
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(context) = cell.get() {
+            return Ok(context);
         }
-        let as_written = std::mem::take(&mut lazy.as_written);
-        let mut written = as_written.iter();
-        // A syntax writes many of its patterns more than once: each is made once.
-        let mut made: HashMap<&str, Regex> = HashMap::new();
-        let mut expanded = crate::parsing::rewrite::Expanded::new(&lazy.variables);
-        let mut failed = None;
-        each_regex(&mut lazy.contexts, |regex| {
-            let Some(Some(as_written)) = written.next() else {
-                return;
-            };
-            if let Some(known) = made.get(&**as_written) {
-                *regex = known.clone();
-                return;
-            }
-            match expanded.resolve(as_written, lazy.lines_include_newline) {
-                // Not shared: what it was written as goes with it.
-                Ok(pattern) if keep_written => {
-                    *regex = Regex::with_written(pattern, Some(as_written.clone()));
-                }
-                Ok(pattern) => {
+        let left = pending
+            .as_mut()
+            .ok_or_else(|| corrupt(format!("context {index} unpacked and gone")))?;
+        let (mut context, as_written) = packed_context(&left.packed, &left.bounds, index)?;
+        remake_patterns(
+            &mut context,
+            as_written,
+            &mut left.expanded,
+            left.lines_include_newline,
+            Some(&mut left.made),
+        )?;
+        let context = cell.get_or_init(|| context);
+        left.left -= 1;
+        if left.left == 0 {
+            *pending = None;
+        }
+        Ok(context)
+    }
+}
+
+/// Makes `context`'s patterns from what they were written as. Given `made`,
+/// a pattern written before is the regex it was made into then; without it,
+/// each pattern keeps what it was written as, which only a set being taken
+/// apart to build another needs.
+fn remake_patterns<V: std::borrow::Borrow<HashMap<String, String>>>(
+    context: &mut Context,
+    as_written: Vec<Option<Box<str>>>,
+    expanded: &mut crate::parsing::rewrite::Expanded<V>,
+    lines_include_newline: bool,
+    mut made: Option<&mut HashMap<Box<str>, Regex>>,
+) -> Result<(), ParsingError> {
+    let mut written = as_written.into_iter();
+    let mut failed = None;
+    each_regex(std::slice::from_mut(context), |regex| {
+        let Some(Some(as_written)) = written.next() else {
+            return;
+        };
+        if let Some(known) = made.as_deref().and_then(|made| made.get(&as_written)) {
+            *regex = known.clone();
+            return;
+        }
+        match expanded.resolve(&as_written, lines_include_newline) {
+            Ok(pattern) => match made.as_deref_mut() {
+                Some(made) => {
                     *regex = crate::parsing::regex::interned(pattern);
                     made.insert(as_written, regex.clone());
                 }
-                Err(cycle) => failed = Some(format!("variable cycle through {}", cycle.0)),
-            }
-        });
-        if !keep_written {
-            lazy.variables = HashMap::new();
-            lazy.names = Vec::new();
+                // Not shared: what it was written as goes with it.
+                None => *regex = Regex::with_written(pattern, Some(as_written)),
+            },
+            Err(cycle) => failed = Some(format!("variable cycle through {}", cycle.0)),
         }
-        match (failed, written.next()) {
-            (Some(err), _) => Err(corrupt(err)),
-            (None, Some(_)) => Err(corrupt("more packed patterns than regexes".into())),
-            (None, None) => Ok(lazy),
+    });
+    let corrupt = |err: String| ParsingError::CorruptLazyContexts(err);
+    match (failed, written.next()) {
+        (Some(err), _) => Err(corrupt(err)),
+        (None, Some(_)) => Err(corrupt("more packed patterns than regexes".into())),
+        (None, None) => Ok(()),
+    }
+}
+
+impl Unpacked {
+    /// Every context of the bytes [`LazyContexts::pack`] made, each pattern
+    /// knowing how it was written, and the references linking replaced.
+    fn of(plain: &[u8]) -> Result<Unpacked, ParsingError> {
+        let layout = Layout::of(plain)?;
+        let Tail { names, written } = layout.tail()?;
+        let mut contexts = Vec::with_capacity(layout.head.lengths.len());
+        let mut expanded = crate::parsing::rewrite::Expanded::new(&layout.head.variables);
+        for index in 0..layout.head.lengths.len() {
+            let (mut context, as_written) = layout.context(index)?;
+            remake_patterns(
+                &mut context,
+                as_written,
+                &mut expanded,
+                layout.head.lines_include_newline,
+                None,
+            )?;
+            contexts.push(context);
         }
+        Ok(Unpacked {
+            variables: layout.head.variables,
+            names,
+            contexts,
+            written,
+        })
     }
 }
 
@@ -908,7 +1155,7 @@ impl SyntaxReference {
     fn definition(&self, index: usize) -> Result<(SyntaxDefinition, Vec<u8>), ParsingError> {
         let plain = crate::dumps::decompress(&self.serialized_lazy_contexts)
             .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))?;
-        let mut lazy = LazyContexts::unpack_plain(&plain, true)?;
+        let mut lazy = Unpacked::of(&plain)?;
         let names = std::mem::take(&mut lazy.names);
         for context in &mut lazy.contexts {
             context.prototype = None;
@@ -956,7 +1203,7 @@ impl SyntaxReference {
     }
 }
 
-impl LazyContexts {
+impl Unpacked {
     fn site_mut(&mut self, site: Site) -> Result<&mut ContextReference, ParsingError> {
         let missing = || ParsingError::CorruptLazyContexts(format!("no reference at {site:?}"));
         let pattern = self
@@ -2283,10 +2530,12 @@ mod tests {
     /// The patterns of a syntax's packed contexts, as they come back unpacked,
     /// and how many were packed as written.
     fn packed_patterns(syntax: &SyntaxReference) -> (Vec<String>, usize) {
-        let packed: LazyContexts =
-            crate::dumps::from_reader(&syntax.serialized_lazy_contexts[..]).unwrap();
-        let written = packed.as_written.iter().flatten().count();
-        let mut contexts = syntax.contexts().unwrap().to_vec();
+        let plain = crate::dumps::decompress(&syntax.serialized_lazy_contexts).unwrap();
+        let layout = Layout::of(&plain).unwrap();
+        let written = (0..layout.head.lengths.len())
+            .map(|index| layout.context(index).unwrap().1.iter().flatten().count())
+            .sum();
+        let mut contexts: Vec<Context> = syntax.contexts().unwrap().into_iter().cloned().collect();
         let mut patterns = Vec::new();
         each_regex(&mut contexts, |regex| {
             patterns.push(regex.regex_str().to_owned())
@@ -4982,5 +5231,73 @@ contexts:
         assert_eq!(set.forget_all_contexts(), 2);
         assert!(!set.is_materialized(0) && !set.is_materialized(1));
         assert_eq!(set.forget_all_contexts(), 0);
+    }
+
+    #[test]
+    fn a_parse_unpacks_only_the_contexts_it_reaches() {
+        let yaml = r#"
+name: Reach
+scope: source.reach
+variables:
+  word: '[a-z]+'
+contexts:
+  main:
+    - match: '"'
+      push: string
+    - match: '{{word}}'
+      scope: keyword.reach
+  string:
+    - match: '"'
+      pop: true
+  unreached:
+    - match: '{{word}}!'
+      scope: invalid.reach
+"#;
+        let mut builder = SyntaxSetBuilder::new();
+        builder.add(SyntaxDefinition::load_from_str(yaml, true, None).unwrap());
+        let set = builder.build();
+        let syntax = &set.syntaxes()[0];
+        let ids = syntax.context_ids().unwrap();
+        let unpacked = |name: &str| {
+            let lazy = syntax.lazy_contexts.get().unwrap();
+            lazy.contexts[ids[name].context_index()].get().is_some()
+        };
+        let mut state = ParseState::new(syntax);
+        state.parse_line("abc\n", &set).unwrap();
+        assert!(unpacked("main"));
+        assert!(!unpacked("string") && !unpacked("unreached"));
+        let ops = state.parse_line("\"abc\" def\n", &set).unwrap().ops;
+        assert!(unpacked("string") && !unpacked("unreached"));
+        // The same ops as a set that unpacked every context first.
+        let whole_set = set.clone();
+        whole_set.materialize(0).unwrap();
+        let lazy = whole_set.syntaxes()[0].lazy_contexts.get().unwrap();
+        assert!(
+            lazy.pending.lock().unwrap().is_none(),
+            "the packed bytes let go"
+        );
+        let mut other = ParseState::new(&whole_set.syntaxes()[0]);
+        other.parse_line("abc\n", &whole_set).unwrap();
+        let expected = other.parse_line("\"abc\" def\n", &whole_set).unwrap().ops;
+        assert_eq!(ops, expected);
+
+        // Every context, unpacked one at a time, is what taking the set apart reads.
+        let mut whole = syntax
+            .contexts()
+            .unwrap()
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        let plain = crate::dumps::decompress(&syntax.serialized_lazy_contexts).unwrap();
+        let mut again = Unpacked::of(&plain).unwrap().contexts;
+        let strings = |contexts: &mut Vec<Context>| {
+            let mut patterns = Vec::new();
+            each_regex(contexts, |regex| {
+                patterns.push(regex.regex_str().to_owned())
+            });
+            patterns
+        };
+        assert_eq!(strings(&mut whole), strings(&mut again));
+        assert!(unpacked("unreached"));
     }
 }
