@@ -50,7 +50,6 @@
 - Add `ParseState::is_equivalent_to`, which tells whether two states will parse further input identically regardless of how many lines each has consumed [#731]
 - Keep the parser's per-line search cache, and the match regions in it, from one line to the next instead of allocating and freeing them on every line
 - Search for an `embed`'s `escape` once per match instead of once per token, so lines inside embedded code parse faster [#735]
-- Keep the `escape` searches in the search cache, so their regions are reused rather than allocated on every search
 
 ### Dependencies
 
