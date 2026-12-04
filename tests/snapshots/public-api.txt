@@ -1326,7 +1326,7 @@ impl core::clone::Clone for syntect::parsing::SyntaxSetBuilder
 pub fn syntect::parsing::SyntaxSetBuilder::clone(&self) -> syntect::parsing::SyntaxSetBuilder
 impl core::default::Default for syntect::parsing::SyntaxSetBuilder
 pub fn syntect::parsing::SyntaxSetBuilder::default() -> syntect::parsing::SyntaxSetBuilder
-impl core::marker::Freeze for syntect::parsing::SyntaxSetBuilder
+impl !core::marker::Freeze for syntect::parsing::SyntaxSetBuilder
 impl core::marker::Send for syntect::parsing::SyntaxSetBuilder
 impl core::marker::Sync for syntect::parsing::SyntaxSetBuilder
 impl core::marker::Unpin for syntect::parsing::SyntaxSetBuilder

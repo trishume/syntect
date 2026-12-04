@@ -69,6 +69,148 @@ pub struct SyntaxReference {
     pub(crate) lazy_contexts: OnceLock<LazyContexts>,
     #[serde(with = "bytes")]
     pub(crate) serialized_lazy_contexts: Vec<u8>,
+    /// What this syntax's references to other syntaxes found, kept outside
+    /// the packed contexts: a merge reads them to tell which syntaxes it
+    /// changes without unpacking any (#562).
+    pub(crate) links: Vec<Link>,
+}
+
+/// A reference to another syntax, by scope or by name, and the syntaxes it
+/// resolved against when the set was built.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Link {
+    to: LinkTo,
+    with_escape: bool,
+    found: Found,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum LinkTo {
+    Scope(Scope),
+    File(String),
+}
+
+/// The last syntax answering to a [`LinkTo`], and the `Plain Text` an `embed`
+/// falls back to without one: what `link_ref` resolves against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Found {
+    matched: Option<usize>,
+    fallback: Option<usize>,
+}
+
+impl Link {
+    fn of(reference: &ContextReference) -> Option<(LinkTo, bool)> {
+        match reference {
+            ContextReference::ByScope {
+                scope, with_escape, ..
+            } => Some((LinkTo::Scope(*scope), *with_escape)),
+            ContextReference::File {
+                name, with_escape, ..
+            } => Some((LinkTo::File(name.clone()), *with_escape)),
+            _ => None,
+        }
+    }
+
+    /// `syntaxes` is every syntax's name and scope, in index order.
+    fn find(to: &LinkTo, with_escape: bool, syntaxes: &[(&str, Scope)]) -> Found {
+        let last = |pred: &dyn Fn(&str, Scope) -> bool| {
+            syntaxes.iter().rposition(|&(name, scope)| pred(name, scope))
+        };
+        Found {
+            matched: last(&|name, scope| match to {
+                LinkTo::Scope(wanted) => scope == *wanted,
+                LinkTo::File(wanted) => name == wanted,
+            }),
+            fallback: with_escape
+                .then(|| last(&|name, _| name == "Plain Text"))
+                .flatten(),
+        }
+    }
+
+    fn targets(found: Found) -> impl Iterator<Item = usize> {
+        found.matched.into_iter().chain(found.fallback)
+    }
+}
+
+/// Where in a syntax's contexts linking replaced a reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Site {
+    context: usize,
+    pattern: usize,
+    slot: Slot,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Slot {
+    Include,
+    Op(usize),
+    WithPrototype,
+}
+
+/// What linking one syntax's contexts replaced and found.
+#[derive(Default)]
+struct Linked {
+    written: Vec<(Site, ContextReference)>,
+    links: Vec<Link>,
+}
+
+/// A syntax of the set a builder was made from, as `build` found it.
+enum Before {
+    /// Left packed: it goes into the new set as it is.
+    Packed(Box<SyntaxReference>),
+    /// Unpacked to be linked again, with the bytes it had.
+    Unpacked { plain: Vec<u8>, compressed: Vec<u8> },
+}
+
+/// Every reference to a context one context makes, to change.
+fn each_reference_mut(context: &mut Context, mut f: impl FnMut(&mut ContextReference)) {
+    for pattern in &mut context.patterns {
+        match pattern {
+            Pattern::Include(reference) | Pattern::IncludeWithPrototype(reference) => f(reference),
+            Pattern::Match(match_pat) => {
+                let references = match &mut match_pat.operation {
+                    MatchOperation::Push { ctx_refs, .. } | MatchOperation::Set { ctx_refs, .. } => {
+                        &mut ctx_refs[..]
+                    }
+                    MatchOperation::Branch { alternatives, .. } => &mut alternatives[..],
+                    MatchOperation::Embed { contexts, .. } => &mut contexts[..],
+                    MatchOperation::Pop(_) | MatchOperation::None | MatchOperation::Fail(_) => &mut [],
+                };
+                references.iter_mut().chain(&mut match_pat.with_prototype).for_each(&mut f);
+            }
+        }
+    }
+}
+
+/// Every reference to a context the contexts make.
+fn each_reference<'a>(contexts: impl Iterator<Item = &'a Context>, mut f: impl FnMut(&'a ContextReference)) {
+    for context in contexts {
+        for pattern in &context.patterns {
+            match pattern {
+                Pattern::Include(reference) | Pattern::IncludeWithPrototype(reference) => f(reference),
+                Pattern::Match(match_pat) => {
+                    let references = match &match_pat.operation {
+                        MatchOperation::Push { ctx_refs, .. } | MatchOperation::Set { ctx_refs, .. } => {
+                            &ctx_refs[..]
+                        }
+                        MatchOperation::Branch { alternatives, .. } => &alternatives[..],
+                        MatchOperation::Embed { contexts, .. } => &contexts[..],
+                        MatchOperation::Pop(_) | MatchOperation::None | MatchOperation::Fail(_) => &[],
+                    };
+                    references.iter().chain(&match_pat.with_prototype).for_each(&mut f);
+                }
+            }
+        }
+    }
+}
+
+/// What linking a syntax's contexts reads.
+#[derive(Clone, Copy)]
+struct Linking<'a> {
+    syntax_index: usize,
+    all_context_ids: &'a [HashMap<String, ContextId>],
+    syntaxes: &'a [SyntaxReference],
+    names: &'a [(&'a str, Scope)],
 }
 
 /// The lazy contexts as one byte buffer rather than a sequence of
@@ -135,6 +277,9 @@ pub(crate) struct LazyContexts {
     /// One entry per regex, in [`each_regex`] order: the pattern as written,
     /// or `None` where the pattern holds its own text. Empty once unpacked.
     as_written: Vec<Option<String>>,
+    /// The references to other syntaxes linking replaced, as they were
+    /// written, so a merge can link them again. Empty once unpacked.
+    written: Vec<(Site, ContextReference)>,
     /// The newline mode the patterns are made for.
     lines_include_newline: bool,
 }
@@ -173,11 +318,13 @@ pub struct SyntaxSetBuilder {
     /// `add_from_folder` call. Used by `resolve_extends` to re-resolve
     /// regexes with the correct newline mode after merging parent variables.
     lines_include_newline: bool,
-    /// What `into_builder` took apart, by position in `syntaxes`: a syntax
-    /// that builds to the same bytes keeps the compressed ones it had, since
-    /// compressing every syntax again was most of merging a folder into a
-    /// built set (#562).
-    packed: Vec<Option<Packed>>,
+    /// The syntaxes of the set `into_builder` was called on, still packed, in
+    /// front of `syntaxes`. `build` unpacks only those a merge changes or
+    /// reads; the rest go into the new set as they are (#562).
+    built: Vec<SyntaxReference>,
+    /// `built` as definitions followed by `syntaxes`, made when
+    /// [`syntaxes`](Self::syntaxes) is asked and dropped by any `add`.
+    materialized: OnceLock<Vec<SyntaxDefinition>>,
     #[cfg(feature = "metadata")]
     raw_metadata: LoadMetadata,
 
@@ -186,13 +333,6 @@ pub struct SyntaxSetBuilder {
     /// merging it with newly loaded metadata.
     #[cfg(feature = "metadata")]
     existing_metadata: Option<Metadata>,
-}
-
-/// One syntax's contexts as a built set holds them, and before compression.
-#[derive(Clone)]
-struct Packed {
-    plain: Vec<u8>,
-    compressed: Vec<u8>,
 }
 
 #[cfg(feature = "yaml-load")]
@@ -426,8 +566,9 @@ impl SyntaxSet {
     /// Converts this syntax set into a builder so that more syntaxes can be
     /// added to it.
     ///
-    /// Note that newly added syntaxes can have references to existing syntaxes
-    /// in the set, but not the other way around.
+    /// References go both ways: a syntax added can refer to one already in
+    /// the set, and a reference already in the set to a scope or a name finds
+    /// a syntax added that answers to it, as it would have in one build.
     pub fn into_builder(self) -> SyntaxSetBuilder {
         #[cfg(feature = "metadata")]
         let SyntaxSet {
@@ -443,89 +584,13 @@ impl SyntaxSet {
             ..
         } = self;
 
-        // Unpacked once each, owned, and knowing how each pattern was written,
-        // so that the set this builds packs them that way too. A corrupt one
-        // contributes no contexts: `into_builder` does not panic, and parsing
-        // that syntax still reports the error.
-        let mut context_map = HashMap::new();
-        let mut all_context_ids = Vec::with_capacity(syntaxes.len());
-        let mut all_variables = Vec::with_capacity(syntaxes.len());
-        let mut all_plain = Vec::with_capacity(syntaxes.len());
-        for (syntax_index, syntax) in syntaxes.iter().enumerate() {
-            let unpacked = crate::dumps::decompress(&syntax.serialized_lazy_contexts)
-                .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))
-                .and_then(|plain| Ok((LazyContexts::unpack_plain(&plain, true)?, plain)));
-            let Ok((lazy, plain)) = unpacked else {
-                all_context_ids.push(HashMap::new());
-                all_variables.push(HashMap::new());
-                all_plain.push(None);
-                continue;
-            };
-            all_plain.push(Some(plain));
-            all_variables.push(lazy.variables);
-            for (context_index, context) in lazy.contexts.into_iter().enumerate() {
-                context_map.insert(
-                    ContextId {
-                        syntax_index,
-                        context_index,
-                    },
-                    context,
-                );
-            }
-            all_context_ids.push(lazy.context_ids);
-        }
-
-        let mut builder_syntaxes = Vec::with_capacity(syntaxes.len());
-        let mut packed = Vec::with_capacity(syntaxes.len());
-
-        for (((syntax, context_ids), variables), plain) in syntaxes
-            .into_iter()
-            .zip(all_context_ids)
-            .zip(all_variables)
-            .zip(all_plain)
-        {
-            let SyntaxReference {
-                name,
-                file_extensions,
-                scope,
-                first_line_match,
-                hidden,
-                version,
-                serialized_lazy_contexts,
-                ..
-            } = syntax;
-            packed.push(plain.map(|plain| Packed {
-                plain,
-                compressed: serialized_lazy_contexts,
-            }));
-
-            let mut builder_contexts = HashMap::with_capacity(context_ids.len());
-            for (name, context_id) in context_ids {
-                if let Some(context) = context_map.remove(&context_id) {
-                    builder_contexts.insert(name, context);
-                }
-            }
-
-            let syntax_definition = SyntaxDefinition {
-                name,
-                file_extensions,
-                scope,
-                first_line_match,
-                hidden,
-                variables,
-                contexts: builder_contexts,
-                extends: vec![],
-                version,
-            };
-            builder_syntaxes.push(syntax_definition);
-        }
-
         SyntaxSetBuilder {
-            syntaxes: builder_syntaxes,
+            syntaxes: Vec::new(),
             path_syntaxes,
             warnings: Vec::new(),
             lines_include_newline: false,
-            packed,
+            built: syntaxes,
+            materialized: OnceLock::new(),
             #[cfg(feature = "metadata")]
             existing_metadata: Some(metadata),
             #[cfg(feature = "metadata")]
@@ -694,6 +759,7 @@ impl LazyContexts {
         context_ids: HashMap<String, ContextId>,
         mut contexts: Vec<Context>,
         variables: HashMap<String, String>,
+        written: Vec<(Site, ContextReference)>,
         lines_include_newline: bool,
     ) -> Vec<u8> {
         let mut as_written = Vec::new();
@@ -713,13 +779,15 @@ impl LazyContexts {
             context_ids,
             contexts,
             as_written,
+            written,
             lines_include_newline,
         })
     }
 
     /// Unpacks what [`pack`](Self::pack) made, with the syntax's `variables`.
-    /// `keep_written` leaves each pattern knowing how it was written, which
-    /// only a set being taken apart to build another needs.
+    /// `keep_written` leaves each pattern knowing how it was written, and the
+    /// references linking replaced, which only a set being taken apart to
+    /// build another needs.
     fn unpack(data: &[u8], keep_written: bool) -> Result<LazyContexts, ParsingError> {
         let plain = crate::dumps::decompress(data)
             .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))?;
@@ -731,6 +799,9 @@ impl LazyContexts {
         let corrupt = |err: String| ParsingError::CorruptLazyContexts(err);
         let mut lazy: LazyContexts =
             crate::dumps::from_uncompressed_data(plain).map_err(|err| corrupt(err.to_string()))?;
+        if !keep_written {
+            lazy.written = Vec::new();
+        }
         let as_written = std::mem::take(&mut lazy.as_written);
         let mut written = as_written.into_iter();
         let mut failed = None;
@@ -758,6 +829,93 @@ impl LazyContexts {
     }
 }
 
+impl SyntaxReference {
+    /// This syntax, at `index` in its set, as a definition again: its
+    /// contexts unpacked and every reference linking replaced put back as it
+    /// was written, so building it links it afresh — one to another syntax
+    /// from the record linking kept, one within it by the name of the context
+    /// it reaches. Gives back the uncompressed bytes too.
+    fn definition(&self, index: usize) -> Result<(SyntaxDefinition, Vec<u8>), ParsingError> {
+        let plain = crate::dumps::decompress(&self.serialized_lazy_contexts)
+            .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))?;
+        let mut lazy = LazyContexts::unpack_plain(&plain, true)?;
+        let mut names = vec![None; lazy.contexts.len()];
+        for (name, id) in &lazy.context_ids {
+            if let Some(slot) = names.get_mut(id.context_index) {
+                *slot = Some(name.clone());
+            }
+        }
+        for context in &mut lazy.contexts {
+            context.prototype = None;
+            each_reference_mut(context, |reference| {
+                if let ContextReference::Direct(id) = reference {
+                    if let (true, Some(Some(name))) = (id.syntax_index == index, names.get(id.context_index)) {
+                        *reference = ContextReference::Named(name.clone());
+                    }
+                }
+            });
+        }
+        for (site, written) in std::mem::take(&mut lazy.written) {
+            *lazy.site_mut(site)? = written;
+        }
+        let mut contexts: Vec<Option<Context>> = lazy.contexts.into_iter().map(Some).collect();
+        let contexts = lazy
+            .context_ids
+            .into_iter()
+            .filter_map(|(name, id)| Some((name, contexts.get_mut(id.context_index)?.take()?)))
+            .collect();
+        let definition = SyntaxDefinition {
+            contexts,
+            variables: lazy.variables,
+            ..self.placeholder()
+        };
+        Ok((definition, plain))
+    }
+
+    /// The definition standing in for this syntax in a build that leaves it
+    /// packed: its name and scope, which is what resolving a reference asks.
+    fn placeholder(&self) -> SyntaxDefinition {
+        SyntaxDefinition {
+            name: self.name.clone(),
+            file_extensions: self.file_extensions.clone(),
+            scope: self.scope,
+            first_line_match: self.first_line_match.clone(),
+            hidden: self.hidden,
+            variables: HashMap::new(),
+            contexts: HashMap::new(),
+            extends: vec![],
+            version: self.version,
+        }
+    }
+}
+
+impl LazyContexts {
+    fn site_mut(&mut self, site: Site) -> Result<&mut ContextReference, ParsingError> {
+        let missing = || ParsingError::CorruptLazyContexts(format!("no reference at {site:?}"));
+        let pattern = self
+            .contexts
+            .get_mut(site.context)
+            .and_then(|context| context.patterns.get_mut(site.pattern))
+            .ok_or_else(missing)?;
+        let found = match (pattern, site.slot) {
+            (Pattern::Include(reference) | Pattern::IncludeWithPrototype(reference), Slot::Include) => {
+                Some(reference)
+            }
+            (Pattern::Match(match_pat), Slot::WithPrototype) => match_pat.with_prototype.as_mut(),
+            (Pattern::Match(match_pat), Slot::Op(index)) => match &mut match_pat.operation {
+                MatchOperation::Push { ctx_refs, .. } | MatchOperation::Set { ctx_refs, .. } => {
+                    ctx_refs.get_mut(index)
+                }
+                MatchOperation::Branch { alternatives, .. } => alternatives.get_mut(index),
+                MatchOperation::Embed { contexts, .. } => contexts.get_mut(index),
+                MatchOperation::Pop(_) | MatchOperation::None | MatchOperation::Fail(_) => None,
+            },
+            _ => None,
+        };
+        found.ok_or_else(missing)
+    }
+}
+
 impl SyntaxSetBuilder {
     pub fn new() -> SyntaxSetBuilder {
         SyntaxSetBuilder::default()
@@ -765,12 +923,29 @@ impl SyntaxSetBuilder {
 
     /// Add a syntax to the set.
     pub fn add(&mut self, syntax: SyntaxDefinition) {
+        self.materialized = OnceLock::new();
         self.syntaxes.push(syntax);
     }
 
-    /// The list of syntaxes added so far.
+    /// The list of syntaxes added so far, those of the set it was made from
+    /// by [`SyntaxSet::into_builder`] first. A syntax whose packed contexts do
+    /// not unpack is listed without any.
     pub fn syntaxes(&self) -> &[SyntaxDefinition] {
-        &self.syntaxes[..]
+        if self.built.is_empty() {
+            return &self.syntaxes;
+        }
+        self.materialized.get_or_init(|| {
+            self.built
+                .iter()
+                .enumerate()
+                .map(|(index, syntax)| {
+                    syntax
+                        .definition(index)
+                        .map_or_else(|_| syntax.placeholder(), |(definition, _)| definition)
+                })
+                .chain(self.syntaxes.iter().cloned())
+                .collect()
+        })
     }
 
     /// Warnings collected during syntax loading and linking.
@@ -790,7 +965,7 @@ impl SyntaxSetBuilder {
         let s = "---\nname: Plain Text\nfile_extensions: [txt]\nscope: text.plain\ncontexts: \
                  {main: []}";
         let syn = SyntaxDefinition::load_from_str(s, false, None).unwrap();
-        self.syntaxes.push(syn);
+        self.add(syn);
     }
 
     /// Loads all the `.sublime-syntax` files in a folder into this builder.
@@ -829,10 +1004,11 @@ impl SyntaxSetBuilder {
                             let path = Path::new(path_str);
                             let path_parts: Vec<_> =
                                 path.iter().map(|c| c.to_str().unwrap()).collect();
+                            let index = self.built.len() + self.syntaxes.len();
                             self.path_syntaxes
-                                .push((path_parts.join("/").to_string(), self.syntaxes.len()));
+                                .push((path_parts.join("/").to_string(), index));
                         }
-                        self.syntaxes.push(syntax);
+                        self.add(syntax);
                     }
                     Err(err) => {
                         self.warnings
@@ -883,7 +1059,8 @@ impl SyntaxSetBuilder {
             path_syntaxes,
             mut warnings,
             lines_include_newline,
-            packed,
+            built,
+            materialized: _,
         } = self;
         #[cfg(feature = "metadata")]
         let SyntaxSetBuilder {
@@ -891,10 +1068,36 @@ impl SyntaxSetBuilder {
             path_syntaxes,
             mut warnings,
             lines_include_newline,
-            packed,
+            built,
+            materialized: _,
             raw_metadata,
             existing_metadata,
         } = self;
+
+        // The set's own syntaxes, in front of those added: unpacked where this
+        // build changes or reads them, and otherwise standing in by name and
+        // scope only, to go into the new set as they are.
+        let mut syntax_definitions: Vec<SyntaxDefinition> = built
+            .iter()
+            .map(SyntaxReference::placeholder)
+            .chain(syntax_definitions)
+            .collect();
+        let open = Self::to_open(&built, &syntax_definitions, &path_syntaxes);
+        let mut before: Vec<Option<Before>> = Vec::with_capacity(syntax_definitions.len());
+        for ((index, syntax), open) in built.into_iter().enumerate().zip(open) {
+            let unpacked = if open { syntax.definition(index).ok() } else { None };
+            before.push(Some(match unpacked {
+                Some((definition, plain)) => {
+                    syntax_definitions[index] = definition;
+                    Before::Unpacked {
+                        plain,
+                        compressed: syntax.serialized_lazy_contexts,
+                    }
+                }
+                None => Before::Packed(Box::new(syntax)),
+            }));
+        }
+        before.resize_with(syntax_definitions.len(), || None);
 
         // Extends resolution phase: merge parent contexts/variables into children
         let (syntax_definitions, extends_warnings) =
@@ -962,14 +1165,27 @@ impl SyntaxSetBuilder {
                 version,
                 lazy_contexts: OnceLock::new(),
                 serialized_lazy_contexts: Vec::new(), // initialized in the last step
+                links: Vec::new(),
             };
             syntaxes.push(syntax);
             syntax_variables.push(variables);
             all_context_ids.push(context_ids);
         }
 
+        let names: Vec<(&str, Scope)> = syntaxes
+            .iter()
+            .map(|syntax| (syntax.name.as_str(), syntax.scope))
+            .collect();
+        let mut all_linked = Vec::with_capacity(syntaxes.len());
         let mut found_more_backref_includes = true;
-        for (syntax_index, _syntax) in syntaxes.iter().enumerate() {
+        for syntax_index in 0..syntaxes.len() {
+            let linking = Linking {
+                syntax_index,
+                all_context_ids: &all_context_ids,
+                syntaxes: &syntaxes,
+                names: &names,
+            };
+            let mut linked = Linked::default();
             let mut no_prototype = HashSet::new();
             let prototype = all_context_ids[syntax_index].get("prototype");
             if let Some(prototype_id) = prototype {
@@ -982,8 +1198,13 @@ impl SyntaxSetBuilder {
                 );
             }
 
-            for context_id in all_context_ids[syntax_index].values() {
-                let context = &mut all_contexts[context_id.syntax_index][context_id.context_index];
+            // In index order, so what linking records comes out the same on every build.
+            for context_index in 0..all_contexts[syntax_index].len() {
+                let context_id = &ContextId {
+                    syntax_index,
+                    context_index,
+                };
+                let context = &mut all_contexts[syntax_index][context_index];
                 if let Some(prototype_id) = prototype {
                     if context.meta_include_prototype.unwrap_or(true)
                         && !no_prototype.contains(context_id)
@@ -991,13 +1212,15 @@ impl SyntaxSetBuilder {
                         context.prototype = Some(*prototype_id);
                     }
                 }
-                Self::link_context(context, syntax_index, &all_context_ids, &syntaxes);
+                Self::link_context(context, context_id.context_index, &linking, &mut linked);
 
                 if context.uses_backrefs {
                     found_more_backref_includes = true;
                 }
             }
+            all_linked.push(linked);
         }
+        drop(names);
 
         // We need to recursively mark contexts that include contexts which
         // use backreferences as using backreferences. In theory we could use
@@ -1035,16 +1258,35 @@ impl SyntaxSetBuilder {
         //  * the algorithms above
         //  * the borrow checker
         // makes it necessary to set these up as the last step.
-        let mut packed = packed.into_iter();
-        for (syntax, variables) in syntaxes.iter_mut().zip(syntax_variables) {
+        let packing = syntax_variables
+            .into_iter()
+            .zip(all_context_ids)
+            .zip(all_contexts)
+            .zip(all_linked)
+            .zip(before);
+        for (syntax, ((((variables, context_ids), contexts), linked), before)) in
+            syntaxes.iter_mut().zip(packing)
+        {
+            let compressed = match before {
+                Some(Before::Packed(kept)) => {
+                    *syntax = *kept;
+                    continue;
+                }
+                Some(Before::Unpacked { plain, compressed }) => Some((plain, compressed)),
+                None => None,
+            };
+            syntax.links = linked.links;
             let plain = LazyContexts::pack(
-                all_context_ids.remove(0),
-                all_contexts.remove(0),
+                context_ids,
+                contexts,
                 variables,
+                linked.written,
                 lines_include_newline,
             );
-            syntax.serialized_lazy_contexts = match packed.next().flatten() {
-                Some(before) if before.plain == plain => before.compressed,
+            // A syntax this build did not change keeps the bytes it had, rather
+            // than being compressed again: that was most of a merge.
+            syntax.serialized_lazy_contexts = match compressed {
+                Some((was, compressed)) if was == plain => compressed,
                 _ => crate::dumps::compress(&plain),
             };
         }
@@ -1057,6 +1299,84 @@ impl SyntaxSetBuilder {
             #[cfg(feature = "metadata")]
             metadata,
         }
+    }
+
+    /// Which of the syntaxes of the set this builder was made from `build`
+    /// unpacks, `definitions` being every syntax it builds, by index.
+    ///
+    /// Those whose references now find another syntax, and then those that
+    /// refer to one of them, since linking reads what it refers to — whether
+    /// a context there uses backreferences, which contexts a prototype
+    /// reaches. Then the parents an added syntax extends, and whatever any of
+    /// those or the added ones refer to, whose contexts linking looks up.
+    /// Everything else is left packed, and costs the build nothing.
+    fn to_open(
+        built: &[SyntaxReference],
+        definitions: &[SyntaxDefinition],
+        path_syntaxes: &[(String, usize)],
+    ) -> Vec<bool> {
+        let names: Vec<(&str, Scope)> = definitions
+            .iter()
+            .map(|definition| (definition.name.as_str(), definition.scope))
+            .collect();
+        let now = |link: &Link| Link::find(&link.to, link.with_escape, &names);
+        let mut open: Vec<bool> = built
+            .iter()
+            .map(|syntax| syntax.links.iter().any(|link| now(link) != link.found))
+            .collect();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (index, syntax) in built.iter().enumerate() {
+                let refers_to_open = || {
+                    syntax
+                        .links
+                        .iter()
+                        .flat_map(|link| Link::targets(link.found))
+                        .any(|target| open.get(target) == Some(&true))
+                };
+                if !open[index] && refers_to_open() {
+                    open[index] = true;
+                    changed = true;
+                }
+            }
+        }
+
+        let added = &definitions[built.len()..];
+        let mut reads: Vec<usize> = (0..built.len()).filter(|&index| open[index]).collect();
+        #[cfg(feature = "yaml-load")]
+        {
+            let name_to_index: HashMap<String, usize> = definitions
+                .iter()
+                .enumerate()
+                .map(|(index, definition)| (definition.name.clone(), index))
+                .collect();
+            for path in added.iter().flat_map(|definition| &definition.extends) {
+                reads.extend(Self::find_parent_index(
+                    path,
+                    path_syntaxes,
+                    definitions,
+                    &name_to_index,
+                ));
+            }
+        }
+        #[cfg(not(feature = "yaml-load"))]
+        let _ = path_syntaxes;
+        each_reference(added.iter().flat_map(|definition| definition.contexts.values()), |reference| {
+            if let Some((to, with_escape)) = Link::of(reference) {
+                reads.extend(Link::targets(Link::find(&to, with_escape, &names)));
+            }
+        });
+        while let Some(index) = reads.pop() {
+            let Some(syntax) = built.get(index) else {
+                continue;
+            };
+            open[index] = true;
+            for link in &syntax.links {
+                reads.extend(Link::targets(now(link)).filter(|&target| open.get(target) == Some(&false)));
+            }
+        }
+        open
     }
 
     /// No-op extends resolution when yaml-load feature is not available.
@@ -1683,18 +2003,23 @@ impl SyntaxSetBuilder {
 
     fn link_context(
         context: &mut Context,
-        syntax_index: usize,
-        all_context_ids: &[HashMap<String, ContextId>],
-        syntaxes: &[SyntaxReference],
+        at: usize,
+        linking: &Linking<'_>,
+        linked: &mut Linked,
     ) {
-        for pattern in &mut context.patterns {
+        for (index, pattern) in context.patterns.iter_mut().enumerate() {
             match *pattern {
                 Pattern::Match(ref mut match_pat) => {
-                    Self::link_match_pat(match_pat, syntax_index, all_context_ids, syntaxes)
+                    Self::link_match_pat(match_pat, at, index, linking, linked)
                 }
                 Pattern::Include(ref mut context_ref)
                 | Pattern::IncludeWithPrototype(ref mut context_ref) => {
-                    Self::link_ref(context_ref, syntax_index, all_context_ids, syntaxes)
+                    let site = Site {
+                        context: at,
+                        pattern: index,
+                        slot: Slot::Include,
+                    };
+                    Self::link_ref(context_ref, site, linking, linked)
                 }
             }
         }
@@ -1702,11 +2027,27 @@ impl SyntaxSetBuilder {
 
     fn link_ref(
         context_ref: &mut ContextReference,
-        syntax_index: usize,
-        all_context_ids: &[HashMap<String, ContextId>],
-        syntaxes: &[SyntaxReference],
+        site: Site,
+        linking: &Linking<'_>,
+        linked: &mut Linked,
     ) {
-        // println!("{:?}", context_ref);
+        let Linking {
+            syntax_index,
+            all_context_ids,
+            syntaxes,
+            names,
+        } = *linking;
+        if let Some((to, with_escape)) = Link::of(context_ref) {
+            let found = Link::find(&to, with_escape, names);
+            let link = Link {
+                to,
+                with_escape,
+                found,
+            };
+            if !linked.links.contains(&link) {
+                linked.links.push(link);
+            }
+        }
         use super::syntax_definition::ContextReference::*;
         let linked_context_id = match *context_ref {
             Named(ref s) | Inline(ref s) => {
@@ -1746,8 +2087,12 @@ impl SyntaxSetBuilder {
             Direct(_) => None,
         };
         if let Some(context_id) = linked_context_id {
-            let mut new_ref = Direct(*context_id);
-            mem::swap(context_ref, &mut new_ref);
+            let written = mem::replace(context_ref, Direct(*context_id));
+            // One within the syntax is read back from the name of the context
+            // it reaches; see `SyntaxReference::definition`.
+            if matches!(written, ByScope { .. } | File { .. }) {
+                linked.written.push((site, written));
+            }
         }
     }
 
@@ -1791,10 +2136,16 @@ impl SyntaxSetBuilder {
 
     fn link_match_pat(
         match_pat: &mut MatchPattern,
-        syntax_index: usize,
-        all_context_ids: &[HashMap<String, ContextId>],
-        syntaxes: &[SyntaxReference],
+        at: usize,
+        pattern: usize,
+        linking: &Linking<'_>,
+        linked: &mut Linked,
     ) {
+        let site = |slot| Site {
+            context: at,
+            pattern,
+            slot,
+        };
         let maybe_context_refs = match match_pat.operation {
             MatchOperation::Push {
                 ctx_refs: ref mut context_refs,
@@ -1815,19 +2166,19 @@ impl SyntaxSetBuilder {
             MatchOperation::Pop(_) | MatchOperation::None | MatchOperation::Fail(_) => None,
         };
         if let Some(context_refs) = maybe_context_refs {
-            for context_ref in context_refs.iter_mut() {
+            for (index, context_ref) in context_refs.iter_mut().enumerate() {
                 // A rule naming `main` enters that context without the file's
                 // scope, which only a `scope:` reference brings with it.
                 let names_main =
                     matches!(context_ref, ContextReference::Named(name) if name == "main");
-                match all_context_ids[syntax_index].get("__named_main") {
+                match linking.all_context_ids[linking.syntax_index].get("__named_main") {
                     Some(id) if names_main => *context_ref = ContextReference::Direct(*id),
-                    _ => Self::link_ref(context_ref, syntax_index, all_context_ids, syntaxes),
+                    _ => Self::link_ref(context_ref, site(Slot::Op(index)), linking, linked),
                 }
             }
         }
         if let Some(ref mut context_ref) = match_pat.with_prototype {
-            Self::link_ref(context_ref, syntax_index, all_context_ids, syntaxes);
+            Self::link_ref(context_ref, site(Slot::WithPrototype), linking, linked);
         }
     }
 }
@@ -1936,45 +2287,113 @@ contexts:
         assert_eq!(variables.len(), 2);
     }
 
-    /// Merging into a built set compresses again only the syntaxes the merge
-    /// changed: here the one whose include now finds the syntax that was added.
+    fn definition(yaml: &str) -> SyntaxDefinition {
+        SyntaxDefinition::load_from_str(yaml, true, None).unwrap()
+    }
+
+    fn scopes_of(set: &SyntaxSet, syntax: &str, line: &str) -> String {
+        let syntax = set.find_syntax_by_name(syntax).unwrap();
+        let ops = crate::parsing::ParseState::new(syntax)
+            .parse_line(line, set)
+            .unwrap()
+            .ops;
+        format!("{ops:?}")
+    }
+
+    const PLAIN: &str = "name: Plain Text\nscope: text.plain\ncontexts:\n  main: []\n";
+    const KEPT: &str =
+        "name: Kept\nscope: source.kept\ncontexts:\n  main:\n    - match: 'k'\n      scope: k.kept\n";
+    const HOST: &str = "name: Host\nscope: source.host\ncontexts:\n  main:\n    - match: '<'\n      embed: scope:source.guest\n      escape: '>'\n";
+    const GUEST: &str =
+        "name: Guest\nscope: source.guest\ncontexts:\n  main:\n    - match: 'g'\n      scope: g.guest\n";
+
+    /// An `embed` that found nothing fell back to Plain Text; a syntax added
+    /// later that answers to its scope takes the fallback's place, as it
+    /// would have in one build. Only what that touches is unpacked, and only
+    /// what changed is compressed again.
     #[test]
-    fn a_merge_keeps_the_packed_bytes_of_what_it_did_not_change() {
-        let syntax = |yaml: &str| SyntaxDefinition::load_from_str(yaml, true, None).unwrap();
+    fn a_merge_links_again_what_it_changes_and_leaves_the_rest_packed() {
         let mut builder = SyntaxSetBuilder::new();
-        builder.add(syntax(
-            "name: Plain Text\nscope: text.plain\ncontexts:\n  main: []\n",
-        ));
-        builder.add(syntax(
-            "name: Kept\nscope: source.kept\ncontexts:\n  main:\n    - match: 'k'\n      scope: k.kept\n",
-        ));
-        builder.add(syntax(
-            "name: Host\nscope: source.host\ncontexts:\n  main:\n    - include: scope:source.guest\n",
-        ));
+        for yaml in [PLAIN, KEPT, HOST] {
+            builder.add(definition(yaml));
+        }
         let set = builder.build();
+        assert!(!scopes_of(&set, "Host", "<g>\n").contains("g.guest"));
         let before: Vec<Vec<u8>> = set
             .syntaxes()
             .iter()
-            .map(|s| s.serialized_lazy_contexts.clone())
+            .map(|syntax| syntax.serialized_lazy_contexts.clone())
             .collect();
 
         let mut builder = set.into_builder();
-        builder.add(syntax(
-            "name: Guest\nscope: source.guest\ncontexts:\n  main:\n    - match: 'g'\n      scope: g.guest\n",
+        builder.add(definition(GUEST));
+        let definitions: Vec<SyntaxDefinition> = builder
+            .built
+            .iter()
+            .map(SyntaxReference::placeholder)
+            .chain(builder.syntaxes.iter().cloned())
+            .collect();
+        let open = SyntaxSetBuilder::to_open(&builder.built, &definitions, &[]);
+        // Host refers to source.guest, and linking it reads the Plain Text it
+        // falls back to; Kept is left packed.
+        assert_eq!(open, [true, false, true]);
+
+        let merged = builder.build();
+        assert!(scopes_of(&merged, "Host", "<g>\n").contains("g.guest"));
+        let after = |index: usize| &merged.syntaxes()[index].serialized_lazy_contexts;
+        assert_eq!(after(0), &before[0]);
+        assert_eq!(after(1), &before[1]);
+        assert_ne!(after(2), &before[2]);
+
+        // And a merge that changes nothing unpacks nothing.
+        let builder = merged.into_builder();
+        let definitions: Vec<SyntaxDefinition> =
+            builder.built.iter().map(SyntaxReference::placeholder).collect();
+        let open = SyntaxSetBuilder::to_open(&builder.built, &definitions, &[]);
+        assert!(open.iter().all(|&open| !open), "{open:?}");
+    }
+
+    /// A syntax added under a scope the set already has takes the references
+    /// to that scope, the last definition answering as everywhere else.
+    #[test]
+    fn a_merge_hands_a_scope_to_the_syntax_added_last() {
+        let mut builder = SyntaxSetBuilder::new();
+        for yaml in [PLAIN, HOST, GUEST] {
+            builder.add(definition(yaml));
+        }
+        let set = builder.build();
+        assert!(scopes_of(&set, "Host", "<g>\n").contains("g.guest"));
+
+        let mut builder = set.into_builder();
+        builder.add(definition(
+            "name: Guest 2\nscope: source.guest\ncontexts:\n  main:\n    - match: 'g'\n      scope: g.second\n",
         ));
         let merged = builder.build();
-        let after = |name: &str| &merged.find_syntax_by_name(name).unwrap().serialized_lazy_contexts;
-        assert_eq!(after("Plain Text"), &before[0]);
-        assert_eq!(after("Kept"), &before[1]);
-        assert_ne!(after("Host"), &before[2], "its include links to Guest now");
+        let scopes = scopes_of(&merged, "Host", "<g>\n");
+        assert!(scopes.contains("g.second") && !scopes.contains("g.guest"), "{scopes}");
+    }
 
-        let host = merged.find_syntax_by_name("Host").unwrap();
-        let mut state = crate::parsing::ParseState::new(host);
-        let ops = state.parse_line("g\n", &merged).unwrap().ops;
-        assert!(
-            format!("{ops:?}").contains("g.guest"),
-            "the recompressed syntax reads back linked: {ops:?}"
-        );
+    /// A syntax added that extends one already in the set inherits contexts
+    /// that name each other, and they name the child's: the parent's links to
+    /// its own contexts are read back by name, not kept pointing into it.
+    #[cfg(feature = "yaml-load")]
+    #[test]
+    fn a_syntax_added_extends_one_already_built() {
+        let mut builder = SyntaxSetBuilder::new();
+        builder.add(definition(PLAIN));
+        builder.add(definition(
+            "name: Base\nscope: source.base\ncontexts:\n  main:\n    - include: things\n  things:\n    - match: 'a'\n      scope: a.base\n",
+        ));
+        let set = builder.build();
+
+        let mut builder = set.into_builder();
+        builder.add(definition(
+            "name: Child\nscope: source.child\nextends: Base.sublime-syntax\ncontexts:\n  things:\n    - match: 'a'\n      scope: a.child\n",
+        ));
+        let merged = builder.build();
+        let scopes = scopes_of(&merged, "Child", "a\n");
+        assert!(scopes.contains("a.child") && !scopes.contains("a.base"), "{scopes}");
+        assert!(scopes_of(&merged, "Base", "a\n").contains("a.base"));
     }
 
     #[test]
