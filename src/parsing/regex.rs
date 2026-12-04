@@ -131,7 +131,9 @@ impl Prefilter {
     fn extract(pattern: &str) -> Option<Prefilter> {
         use regex_syntax::hir::literal::{ExtractKind, Extractor};
 
-        let parse = |pattern: &str| regex_syntax::Parser::new().parse(pattern).ok();
+        fn parse(pattern: &str) -> Option<regex_syntax::hir::Hir> {
+            regex_syntax::Parser::new().parse(pattern).ok()
+        }
         // A pattern `regex-syntax` will not read may still *start* with one it
         // will. `(?=X)…` says that a match here requires `X` to match here
         // too, so whatever every match of `X` has to begin with, every match
@@ -147,14 +149,29 @@ impl Prefilter {
         //
         // Failing that, the part in front of the first lookaround: `HX` with
         // `X` a lookaround matches only where `H` does.
-        let hir = parse(pattern)
-            .or_else(|| parse(lookahead_head(pattern)?))
-            .or_else(|| parse(lookaround_free_head(pattern)?))
-            .or_else(|| parse(lookaround_free_head(lookahead_head(pattern)?)?))?;
+        //
+        // And last, a reading `regex-syntax` can parse that matches wherever
+        // the pattern does, and more: see `widened`.
+        //
         // What every match ends with is in the rest of the line as surely as
         // what it starts with, and is the answer for `\s*::` or `\w+\s*<`.
-        Self::of(Extractor::new().kind(ExtractKind::Prefix).extract(&hir))
-            .or_else(|| Self::of(Extractor::new().kind(ExtractKind::Suffix).extract(&hir)))
+        let widened = widened(pattern);
+        let readings: [Option<&str>; 5] = [
+            Some(pattern),
+            lookahead_head(pattern),
+            lookaround_free_head(pattern),
+            lookahead_head(pattern).and_then(lookaround_free_head),
+            widened.as_deref(),
+        ];
+        let found = readings
+            .into_iter()
+            .flatten()
+            .filter_map(parse)
+            .find_map(|hir| {
+                Self::of(Extractor::new().kind(ExtractKind::Prefix).extract(&hir))
+                    .or_else(|| Self::of(Extractor::new().kind(ExtractKind::Suffix).extract(&hir)))
+            });
+        found
     }
 
     fn of(seq: regex_syntax::hir::literal::Seq) -> Option<Prefilter> {
@@ -263,6 +280,142 @@ fn lookaround_free_head(pattern: &str) -> Option<&str> {
         Some(at) if at > 0 => Some(&pattern[..at]),
         _ => None,
     }
+}
+
+/// `pattern` read so that `regex-syntax` can parse it, matching wherever it
+/// matches and possibly more, which is all a prefilter needs.
+///
+/// A lookaround is a condition, so dropping one only widens the pattern — but
+/// a positive lookahead with nothing after it to the end of the pattern is
+/// read as text, since what it requires is then in the line after the match.
+/// Possessive and atomic forms widen to their backtracking ones, and `\h` is
+/// Oniguruma's `[0-9a-fA-F]`. Anything without such a reading, a
+/// backreference or `\G` say, gives `None`.
+fn widened(pattern: &str) -> Option<String> {
+    let bytes = pattern.as_bytes();
+    let mut closes = HashMap::new();
+    let mut open = Vec::new();
+    for (at, c) in structure(pattern) {
+        match c {
+            b'(' => open.push(at),
+            b')' => {
+                closes.insert(open.pop()?, at);
+            }
+            _ => {}
+        }
+    }
+    let mut out = String::with_capacity(pattern.len());
+    let (mut at, mut class, mut quantified) = (0, 0usize, false);
+    while at < bytes.len() {
+        let rest = &pattern[at..];
+        let c = bytes[at];
+        if c == b'\\' {
+            let next = *bytes.get(at + 1)?;
+            match next {
+                b'h' if class > 0 => out.push_str("0-9a-fA-F"),
+                b'h' => out.push_str("[0-9a-fA-F]"),
+                b'H' if class == 0 => out.push_str("[^0-9a-fA-F]"),
+                b'H'
+                | b'G'
+                | b'K'
+                | b'R'
+                | b'X'
+                | b'Z'
+                | b'g'
+                | b'k'
+                | b'1'..=b'9'
+                | b'y'
+                | b'Y'
+                | b'O' => return None,
+                _ => {
+                    out.push('\\');
+                    // A whole character, which may be more than one byte.
+                    let len = rest[1..].chars().next()?.len_utf8();
+                    out.push_str(&rest[1..1 + len]);
+                    at += 1 + len;
+                    quantified = false;
+                    continue;
+                }
+            }
+            at += 2;
+            quantified = false;
+            continue;
+        }
+        if class > 0 {
+            match c {
+                b'[' => class += 1,
+                b']' => class -= 1,
+                _ => {}
+            }
+        } else if c == b'[' {
+            class = 1;
+            // A `]` straight after the opening bracket is a member.
+            let head = if rest.starts_with("[^]") {
+                3
+            } else if rest.starts_with("[]") {
+                2
+            } else {
+                1
+            };
+            out.push_str(&rest[..head]);
+            at += head;
+            quantified = false;
+            continue;
+        } else if c == b'(' && rest.starts_with("(?#") {
+            at += rest.find(')')? + 1;
+            continue;
+        } else if c == b'(' {
+            let close = *closes.get(&at)?;
+            if rest.starts_with("(?=") && pattern[close + 1..].bytes().all(|c| c == b')') {
+                out.push_str("(?:");
+                at += 3;
+                quantified = false;
+                continue;
+            }
+            if ["(?=", "(?!", "(?<=", "(?<!"]
+                .iter()
+                .any(|o| rest.starts_with(o))
+            {
+                // And whatever quantified it, or that would quantify the atom before.
+                at = close + 1;
+                let after = &pattern[at..];
+                let counted = after
+                    .strip_prefix('{')
+                    .and_then(|counts| counts.find('}').map(|end| (counts, end)))
+                    .filter(|(counts, end)| {
+                        counts[..*end]
+                            .bytes()
+                            .all(|c| c.is_ascii_digit() || c == b',')
+                    })
+                    .map_or(0, |(_, end)| end + 2);
+                at += counted
+                    + after[counted..]
+                        .bytes()
+                        .take_while(|c| b"*+?".contains(c))
+                        .count();
+                continue;
+            }
+            if rest.starts_with("(?>") {
+                out.push_str("(?:");
+                at += 3;
+                quantified = false;
+                continue;
+            }
+            if rest.starts_with("(?~") || rest.starts_with("(?(") || rest.starts_with("(?'") {
+                return None;
+            }
+        } else if c == b'+' && quantified {
+            // `*+`, `++` and `?+` are possessive; `{n}+` is not, in Ruby's syntax.
+            at += 1;
+            quantified = false;
+            continue;
+        }
+        quantified = class == 0 && matches!(c, b'*' | b'+' | b'?') && !quantified;
+        let len = rest.chars().next()?.len_utf8();
+        out.push_str(&rest[..len]);
+        at += len;
+    }
+    Some(out)
 }
 
 /// The parens and bars of `pattern` that are structure — not escaped, not in
@@ -721,6 +874,27 @@ mod tests {
         assert!(weak.upgrade().is_none());
         let again: Regex = serde_json::from_str(r#""dropped\\d+""#).unwrap();
         assert_eq!(again.regex_str(), "dropped\\d+");
+    }
+
+    #[test]
+    fn a_widened_pattern_matches_wherever_the_pattern_does() {
+        for (pattern, reading) in [
+            ("a++b*+c?+", Some("a+b*c?")),
+            ("x{2}+", Some("x{2}+")),
+            (r"[^\h_]\h", Some(r"[^0-9a-fA-F_][0-9a-fA-F]")),
+            (r"\H", Some(r"[^0-9a-fA-F]")),
+            (r"[\H]", None),
+            (r"(a)\1", None),
+            ("(?=a)b(?<!c)d", Some("bd")),
+            ("b(?=a(?=c))", Some("b(?:a(?:c))")),
+            ("b(?=a)+", Some("b")),
+            ("(?:b(?=a)|c)", Some("(?:b|c)")),
+            ("(?:c|b(?=a))", Some("(?:c|b(?:a))")),
+            ("(?>a|b)(?#x)", Some("(?:a|b)")),
+            (r"[(?=]\(?=", Some(r"[(?=]\(?=")),
+        ] {
+            assert_eq!(widened(pattern).as_deref(), reading, "{pattern}");
+        }
     }
 
     #[test]
