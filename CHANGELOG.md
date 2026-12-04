@@ -46,6 +46,7 @@
 - Expand three-digit theme colours (`#abc` is `#aabbcc`) [#723]
 - `fancy-regex` searches in seek mode [#714]
 - Add `ParseState::is_equivalent_to`, which tells whether two states will parse further input identically regardless of how many lines each has consumed [#731]
+- Search for an `embed`'s `escape` once per match instead of once per token, so lines inside embedded code parse faster [#735]
 
 ### Dependencies
 
@@ -170,6 +171,7 @@
 [#729]: https://github.com/trishume/syntect/pull/729
 [#730]: https://github.com/trishume/syntect/pull/730
 [#731]: https://github.com/trishume/syntect/pull/731
+[#735]: https://github.com/trishume/syntect/pull/735
 
 ## [Version 5.2.0](https://github.com/trishume/syntect/compare/v5.1.0...v5.2.0) (2024-02-07)
 
