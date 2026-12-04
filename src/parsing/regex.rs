@@ -57,30 +57,48 @@ struct Compiled {
     regex_not_empty: OnceLock<Option<regex_impl::Regex>>,
 }
 
+/// Every live deserialized regex, by its string, and how many entries the
+/// table held when it was last swept. Weak, so a set dropped takes its regexes
+/// with it; the entries they leave are swept out whenever the table has doubled
+/// since the last sweep, so it stays proportional to what is alive.
+#[derive(Default)]
+struct Interned {
+    regexes: HashMap<Arc<str>, Weak<Compiled>>,
+    swept_at: usize,
+}
+
+impl Interned {
+    fn get(&mut self, regex_str: String) -> Regex {
+        if let Some(inner) = self.regexes.get(regex_str.as_str()).and_then(Weak::upgrade) {
+            return Regex { inner };
+        }
+        if self.regexes.len() >= 2 * self.swept_at.max(1024) {
+            self.regexes.retain(|_, regex| regex.strong_count() > 0);
+            self.swept_at = self.regexes.len();
+        }
+        let regex = Regex::new(regex_str);
+        self.regexes
+            .insert(regex.inner.regex_str.clone(), Arc::downgrade(&regex.inner));
+        regex
+    }
+}
+
+fn interned(regex_str: String) -> Regex {
+    static TABLE: OnceLock<Mutex<Interned>> = OnceLock::new();
+    // An entry is one insert, so a lock poisoned by a panic elsewhere still
+    // guards a consistent map.
+    TABLE
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(regex_str)
+}
+
 /// What every match of a pattern has to begin with.
 ///
 /// Built once per pattern, on first search, from the pattern string rather
 /// than from the compiled regex — the engine is Oniguruma and does not offer
 /// this, and `regex-syntax` is already here to pre-test patterns.
-/// Every live deserialized regex, by its string. Weak, so a set dropped takes
-/// its regexes with it; a dead entry is replaced the next time its string
-/// comes back, so the table never holds more than the strings ever loaded.
-fn interned(regex_str: String) -> Regex {
-    static TABLE: OnceLock<Mutex<HashMap<Arc<str>, Weak<Compiled>>>> = OnceLock::new();
-    // An entry is one insert, so a lock poisoned by a panic elsewhere still
-    // guards a consistent map.
-    let mut table = TABLE
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(inner) = table.get(regex_str.as_str()).and_then(Weak::upgrade) {
-        return Regex { inner };
-    }
-    let regex = Regex::new(regex_str);
-    table.insert(regex.inner.regex_str.clone(), Arc::downgrade(&regex.inner));
-    regex
-}
-
 #[derive(Debug)]
 enum Prefilter {
     /// One required prefix: the common case, and the cheapest.
@@ -606,6 +624,25 @@ mod tests {
 
         assert!(first.is_match("interned7"));
         assert!(second.inner.regex.get().is_some());
+    }
+
+    #[test]
+    fn the_table_sheds_what_dropped_sets_left_behind() {
+        let mut table = Interned::default();
+        let kept: Vec<Regex> = (0..100).map(|i| table.get(format!("kept{i}"))).collect();
+        for round in 0..20 {
+            let dropped: Vec<Regex> = (0..1000)
+                .map(|i| table.get(format!("round{round}-{i}")))
+                .collect();
+            drop(dropped);
+        }
+        assert!(table.regexes.len() < 3 * 1024, "{}", table.regexes.len());
+        for (i, regex) in kept.iter().enumerate() {
+            assert!(Arc::ptr_eq(
+                &regex.inner,
+                &table.get(format!("kept{i}")).inner
+            ));
+        }
     }
 
     #[test]

@@ -1041,6 +1041,12 @@ impl FlagScoper<'_> {
         self.parser.next();
         out.push(b'?');
         match self.parser.peek() {
+            // A conditional names a group, like a backreference, and is
+            // Oniguruma's in Sublime for the same reason.
+            Some(b'(') => {
+                self.backreference = true;
+                extended
+            }
             Some(b'#') => {
                 // A comment: up to its `)`, which `group` then finds and copies.
                 while let Some(c) = self.parser.peek() {
@@ -1459,6 +1465,7 @@ mod tests {
             "(?:ab(?i)c)|def",
             // A backreference: Sublime runs those on Oniguruma, which reads it that way.
             "(q)\\1(?i)c|ghi",
+            "(q)?(?(1)a(?i)b|c)|d",
             // Not a flag: a class, an escape, a comment.
             "a[(?i)]b|c",
             "a\\(?i\\)b|c",
