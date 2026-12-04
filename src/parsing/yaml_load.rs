@@ -590,7 +590,7 @@ impl SyntaxDefinition {
     fn parse_regex(raw_regex: &str, state: &ParserState<'_>) -> Result<String, ParseSyntaxError> {
         let regex = Self::resolve_variables(raw_regex, state)?;
         let regex = replace_posix_char_classes(regex);
-        let regex = scope_isolated_flags(regex);
+        let regex = tidy_regex(regex);
         let regex = if state.lines_include_newline {
             regex_for_newlines(regex)
         } else {
@@ -728,8 +728,7 @@ impl SyntaxDefinition {
 }
 
 /// Re-resolve a raw regex string with the given variables and newline mode.
-/// Applies the full pipeline: resolve_variables → replace_posix → isolated flags → newlines →
-/// try_compile.
+/// Applies the full pipeline: resolve_variables → replace_posix → tidy → newlines → try_compile.
 pub(crate) fn re_resolve_regex(
     raw: &str,
     variables: &HashMap<String, String>,
@@ -742,7 +741,7 @@ pub(crate) fn re_resolve_regex(
     };
     let regex = re_resolve_variables(raw, &state)?;
     let regex = replace_posix_char_classes(regex);
-    let regex = scope_isolated_flags(regex);
+    let regex = tidy_regex(regex);
     let regex = if lines_include_newline {
         regex_for_newlines(regex)
     } else {
@@ -901,31 +900,61 @@ impl ContextNamer {
 ///
 /// A pattern with a backreference is left as it is: Sublime hands those to
 /// Oniguruma, and there it reads the flag Oniguruma's way too (the same probe).
-fn scope_isolated_flags(regex: String) -> String {
-    if !regex.contains('|') || !regex.contains("(?") {
+///
+/// ### And what free-spacing mode only decorates
+///
+/// Where `x` is on, a `#` comment and a run of whitespace are a separator and
+/// nothing else, and definitions written that way carry their comments and
+/// indentation into the set, the dump and every compile (#481): about an
+/// eighth of all pattern text in Sublime's Packages and `bat`'s definitions.
+/// Each run of them becomes one space, which still separates what it
+/// separated — `\1 0` must not become `\10`. Classes, escapes and `(?#…)`
+/// are left as written.
+fn tidy_regex(regex: String) -> String {
+    if !regex.contains("(?") {
         return regex;
     }
-    let mut scoper = FlagScoper {
-        parser: Parser::new(regex.as_bytes()),
-        needed: false,
-        backreference: false,
+    let mut stripper = Tidier::new(&regex, false);
+    let Some(stripped) = stripper.whole() else {
+        return regex;
     };
-    let scoped = scoper.group(false);
-    if !scoper.needed || scoper.backreference {
-        return regex;
+    let scope = stripper.needed && !stripper.backreference;
+    if !scope {
+        return stripped;
     }
-    // Only ever split at ASCII bytes, so what was UTF-8 still is.
-    String::from_utf8(scoped).unwrap_or(regex)
+    Tidier::new(&stripped, true).whole().unwrap_or(stripped)
 }
 
-struct FlagScoper<'a> {
+struct Tidier<'a> {
     parser: Parser<'a>,
+    /// Whether isolated flags are scoped on this pass, or only looked for.
+    scope: bool,
     /// Whether a group had a flag after something and a `|` after the flag.
     needed: bool,
     backreference: bool,
 }
 
-impl FlagScoper<'_> {
+impl Tidier<'_> {
+    fn new(regex: &str, scope: bool) -> Tidier<'_> {
+        Tidier {
+            parser: Parser::new(regex.as_bytes()),
+            scope,
+            needed: false,
+            backreference: false,
+        }
+    }
+
+    /// The whole pattern, or `None` where a stray `)` ends the top level before
+    /// the end: a pattern this cannot read is left for the engine to refuse.
+    fn whole(&mut self) -> Option<String> {
+        let out = self.group(false);
+        if self.parser.peek().is_some() {
+            return None;
+        }
+        // Only ever split at ASCII bytes, so what was UTF-8 still is.
+        String::from_utf8(out).ok()
+    }
+
     /// One group's body, up to its closing `)`, which is left for the caller.
     /// `extended` is whether `x` is on where it starts.
     fn group(&mut self, mut extended: bool) -> Vec<u8> {
@@ -946,12 +975,14 @@ impl FlagScoper<'_> {
                     self.parser.next();
                     out.extend(std::iter::repeat_n(b')', open));
                     out.push(b'|');
-                    self.needed |= after_content;
-                    for flag in &flags {
-                        out.extend_from_slice(flag);
-                        out.push(b':');
+                    self.needed |= after_content && !flags.is_empty();
+                    if self.scope {
+                        for flag in &flags {
+                            out.extend_from_slice(flag);
+                            out.push(b':');
+                        }
+                        open = flags.len();
                     }
-                    open = flags.len();
                     content = false;
                 }
                 Some(b'\\') => {
@@ -969,26 +1000,31 @@ impl FlagScoper<'_> {
                     out.extend(class);
                     content = true;
                 }
-                Some(b'#') if extended => {
+                Some(c) if extended && (c == b'#' || c.is_ascii_whitespace()) => {
                     while let Some(c) = self.parser.peek() {
-                        self.parser.next();
-                        out.push(c);
-                        if c == b'\n' {
+                        if c == b'#' {
+                            while self.parser.peek().is_some_and(|c| c != b'\n') {
+                                self.parser.next();
+                            }
+                        } else if c.is_ascii_whitespace() {
+                            self.parser.next();
+                        } else {
                             break;
                         }
                     }
-                }
-                Some(c) if extended && c.is_ascii_whitespace() => {
-                    self.parser.next();
-                    out.push(c);
+                    out.push(b' ');
                 }
                 Some(b'(') => {
                     if let Some((flag, on, off)) = self.isolated_flag() {
                         extended = (extended || on.contains(&b'x')) && !off.contains(&b'x');
                         after_content |= content;
                         out.extend_from_slice(&flag);
-                        out.push(b':');
-                        open += 1;
+                        if self.scope {
+                            out.push(b':');
+                            open += 1;
+                        } else {
+                            out.push(b')');
+                        }
                         flags.push(flag);
                     } else {
                         let inner = self.opening(&mut out, extended);
@@ -1425,17 +1461,11 @@ mod tests {
 
     #[test]
     fn an_isolated_flag_stops_at_the_alternation_as_sublime_reads_it() {
-        assert_eq!(
-            scope_isolated_flags("ab(?i)c|def".into()),
-            "ab(?i:c)|(?i:def)"
-        );
-        assert_eq!(
-            scope_isolated_flags("(?:x(?i)y|z)".into()),
-            "(?:x(?i:y)|(?i:z))"
-        );
+        assert_eq!(tidy_regex("ab(?i)c|def".into()), "ab(?i:c)|(?i:def)");
+        assert_eq!(tidy_regex("(?:x(?i)y|z)".into()), "(?:x(?i:y)|(?i:z))");
         // Every flag met so far reaches the alternatives after it, in order.
         assert_eq!(
-            scope_isolated_flags("a(?i)b|c(?-i)d|e".into()),
+            tidy_regex("a(?i)b|c(?-i)d|e".into()),
             "a(?i:b)|(?i:c(?-i:d))|(?i:(?-i:e))"
         );
         for (pattern, text, matches) in [
@@ -1445,7 +1475,7 @@ mod tests {
             ("ab(?i)c|def", "aBc", false),
             ("(?:x(?i)y|z)", "z", true),
         ] {
-            let regex = Regex::new(scope_isolated_flags(pattern.into()));
+            let regex = Regex::new(tidy_regex(pattern.into()));
             assert_eq!(
                 regex.search(text, 0, text.len(), None, true),
                 matches,
@@ -1469,9 +1499,42 @@ mod tests {
             // Not a flag: a class, an escape, a comment.
             "a[(?i)]b|c",
             "a\\(?i\\)b|c",
-            "a(?#(?i))b|c",
+            "a(?#(?i)b|c",
+            // Not a pattern at all: a stray `)` is the engine's to refuse.
+            "a)b(?i)c|d",
         ] {
-            assert_eq!(scope_isolated_flags(pattern.into()), pattern);
+            assert_eq!(tidy_regex(pattern.into()), pattern);
+        }
+    }
+
+    #[test]
+    fn what_free_spacing_mode_only_decorates_is_one_space() {
+        for (pattern, tidy) in [
+            ("(?x)  a   # one | (\n  # two\n  b", "(?x) a b"),
+            // A class, an escaped space and a `(?#…)` are left as written.
+            ("(?x) [ #]  a\\ b (?#  c  )", "(?x) [ #] a\\ b (?#  c  )"),
+            // `\1 0` is not `\10`.
+            ("(?x)(a) \\1 0", "(?x)(a) \\1 0"),
+            // Only where `x` is on, and only for as long as it is.
+            ("a  # b", "a  # b"),
+            ("(?x: a  b ) c  d", "(?x: a b ) c  d"),
+            ("(?x) a  (?-x) b  c", "(?x) a (?-x) b  c"),
+            ("(?x) a (?-x: b  c ) d  e", "(?x) a (?-x: b  c ) d e"),
+        ] {
+            assert_eq!(tidy_regex(pattern.into()), tidy, "{pattern:?}");
+        }
+    }
+
+    #[test]
+    fn a_tidied_pattern_matches_what_it_matched() {
+        let pattern =
+            "(?x)\n  (?: foo  # the first\n    | bar\\ baz  # with its space\n  ) [ ]+ \\d{2}";
+        let tidy = tidy_regex(pattern.into());
+        assert!(tidy.len() < pattern.len());
+        for text in ["foo  12", "bar baz 34", "barbaz 34", "foo12", "qux 12"] {
+            let before = Regex::new(pattern.into()).search(text, 0, text.len(), None, true);
+            let after = Regex::new(tidy.clone()).search(text, 0, text.len(), None, true);
+            assert_eq!(before, after, "{text:?}");
         }
     }
 
@@ -1480,11 +1543,11 @@ mod tests {
         // In `x` mode a `#` runs to the end of the line, `|` and `(` included.
         let pattern = "(?x)\n  # a | b ( c\n  ab (?i) c\n| def";
         assert_eq!(
-            scope_isolated_flags(pattern.into()),
-            "(?x:\n  # a | b ( c\n  ab (?i: c\n))|(?x:(?i: def))"
+            tidy_regex(pattern.into()),
+            "(?x: ab (?i: c ))|(?x:(?i: def))"
         );
         // Outside `x` mode the same `#` is a character, and so is the `|` after it.
-        assert_eq!(scope_isolated_flags("a#(?i)b|c".into()), "a#(?i:b)|(?i:c)");
+        assert_eq!(tidy_regex("a#(?i)b|c".into()), "a#(?i:b)|(?i:c)");
     }
 
     #[test]
