@@ -1317,6 +1317,7 @@ pub fn syntect::parsing::SyntaxSet::find_syntax_plain_text(&self) -> &syntect::p
 pub fn syntect::parsing::SyntaxSet::find_unlinked_contexts(&self) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
 pub fn syntect::parsing::SyntaxSet::forget_all_contexts(&mut self) -> usize
 pub fn syntect::parsing::SyntaxSet::forget_contexts(&mut self, index: usize) -> bool
+pub fn syntect::parsing::SyntaxSet::from_uncompressed_static(data: &'static [u8]) -> core::result::Result<syntect::parsing::SyntaxSet, syntect::dumps::DumpError>
 pub fn syntect::parsing::SyntaxSet::into_builder(self) -> syntect::parsing::SyntaxSetBuilder
 pub fn syntect::parsing::SyntaxSet::is_materialized(&self, index: usize) -> bool
 pub fn syntect::parsing::SyntaxSet::load_from_folder<P: core::convert::AsRef<std::path::Path>>(folder: P) -> core::result::Result<syntect::parsing::SyntaxSet, syntect::LoadingError>

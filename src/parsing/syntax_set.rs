@@ -11,6 +11,7 @@ use super::metadata::RawMetadataEntry;
 #[cfg(feature = "yaml-load")]
 use super::super::LoadingError;
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
@@ -67,8 +68,10 @@ pub struct SyntaxReference {
     pub version: u32,
     #[serde(skip)]
     pub(crate) lazy_contexts: OnceLock<LazyContexts>,
+    /// Borrowed when the set was read from a dump in static memory, so loading
+    /// one neither copies nor allocates them.
     #[serde(with = "bytes")]
-    pub(crate) serialized_lazy_contexts: Vec<u8>,
+    pub(crate) serialized_lazy_contexts: Cow<'static, [u8]>,
     /// What this syntax's references to other syntaxes found, kept outside
     /// the packed contexts: a merge reads them to tell which syntaxes it
     /// changes without unpacking any (#562).
@@ -161,7 +164,10 @@ enum Before {
     /// Left packed: it goes into the new set as it is.
     Packed(Box<SyntaxReference>),
     /// Unpacked to be linked again, with the bytes it had.
-    Unpacked { plain: Vec<u8>, compressed: Vec<u8> },
+    Unpacked {
+        plain: Vec<u8>,
+        compressed: Cow<'static, [u8]>,
+    },
 }
 
 /// Every reference to a context one context makes, to change.
@@ -233,13 +239,16 @@ struct Linking<'a> {
 mod bytes {
     use serde::de::{Deserializer, SeqAccess, Visitor};
     use serde::Serializer;
+    use std::borrow::Cow;
     use std::fmt;
 
     pub fn serialize<S: Serializer>(v: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_bytes(v)
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Cow<'static, [u8]>, D::Error> {
         struct BytesVisitor;
 
         impl<'de> Visitor<'de> for BytesVisitor {
@@ -266,7 +275,9 @@ mod bytes {
             }
         }
 
-        deserializer.deserialize_byte_buf(BytesVisitor)
+        deserializer
+            .deserialize_byte_buf(BytesVisitor)
+            .map(Cow::Owned)
     }
 }
 
@@ -524,7 +535,66 @@ impl Default for SyntaxSet {
     }
 }
 
+/// A set as its dump holds it, its packed contexts borrowed from the dump: the
+/// fields [`SyntaxSet`] and [`SyntaxReference`] serialize, in their order.
+#[cfg(feature = "dump-load")]
+#[derive(Deserialize)]
+struct BorrowedSet<'a> {
+    #[serde(borrow)]
+    syntaxes: Vec<BorrowedSyntax<'a>>,
+    path_syntaxes: Vec<(String, usize)>,
+}
+
+#[cfg(feature = "dump-load")]
+#[derive(Deserialize)]
+struct BorrowedSyntax<'a> {
+    name: String,
+    file_extensions: Vec<String>,
+    scope: Scope,
+    first_line_match: Option<String>,
+    hidden: bool,
+    #[serde(default = "default_syntax_version")]
+    version: u32,
+    serialized_lazy_contexts: &'a [u8],
+    links: Vec<Link>,
+}
+
 impl SyntaxSet {
+    /// Reads a set from a dump in static memory, such as one included with
+    /// [`include_bytes!`], as [`from_uncompressed_data`] does, but borrowing
+    /// each syntax's packed contexts from it rather than copying them: those
+    /// are nearly all of a dump, and a syntax never opened costs no memory.
+    ///
+    /// [`from_uncompressed_data`]: crate::dumps::from_uncompressed_data
+    #[cfg(feature = "dump-load")]
+    pub fn from_uncompressed_static(
+        data: &'static [u8],
+    ) -> Result<SyntaxSet, crate::dumps::DumpError> {
+        let BorrowedSet {
+            syntaxes,
+            path_syntaxes,
+        } = crate::dumps::from_uncompressed_borrowed(data)?;
+        let syntaxes = syntaxes
+            .into_iter()
+            .map(|syntax| SyntaxReference {
+                name: syntax.name,
+                file_extensions: syntax.file_extensions,
+                scope: syntax.scope,
+                first_line_match: syntax.first_line_match,
+                hidden: syntax.hidden,
+                version: syntax.version,
+                lazy_contexts: OnceLock::new(),
+                serialized_lazy_contexts: Cow::Borrowed(syntax.serialized_lazy_contexts),
+                links: syntax.links,
+            })
+            .collect();
+        Ok(SyntaxSet {
+            syntaxes,
+            path_syntaxes,
+            ..SyntaxSet::new()
+        })
+    }
+
     pub fn new() -> SyntaxSet {
         SyntaxSet::default()
     }
@@ -1499,7 +1569,7 @@ impl SyntaxSetBuilder {
                 hidden,
                 version,
                 lazy_contexts: OnceLock::new(),
-                serialized_lazy_contexts: Vec::new(), // initialized in the last step
+                serialized_lazy_contexts: Cow::Borrowed(&[]), // initialized in the last step
                 links: Vec::new(),
             };
             syntaxes.push(syntax);
@@ -1621,7 +1691,7 @@ impl SyntaxSetBuilder {
             // than being compressed again: that was most of a merge.
             syntax.serialized_lazy_contexts = match compressed {
                 Some((was, compressed)) if was == plain => compressed,
-                _ => crate::dumps::compress(&plain),
+                _ => Cow::Owned(crate::dumps::compress(&plain)),
             };
         }
 
@@ -2678,7 +2748,7 @@ contexts:
         }
         let set = builder.build();
         assert!(!scopes_of(&set, "Host", "<g>\n").contains("g.guest"));
-        let before: Vec<Vec<u8>> = set
+        let before: Vec<Cow<[u8]>> = set
             .syntaxes()
             .iter()
             .map(|syntax| syntax.serialized_lazy_contexts.clone())
@@ -2802,7 +2872,7 @@ contexts:
             builder.add(definition(yaml));
         }
         let mut set = builder.build();
-        set.syntaxes[1].serialized_lazy_contexts = b"not-a-dump".to_vec();
+        set.syntaxes[1].serialized_lazy_contexts = Cow::Borrowed(b"not-a-dump");
         let mut builder = set.into_builder();
         builder.add(definition(GUEST));
         let merged = builder.build();
@@ -2978,6 +3048,25 @@ contexts:
             .expect("#[cfg(test)]")
             .len();
         assert_eq!(count, 185);
+    }
+
+    #[cfg(feature = "default-syntaxes")]
+    #[test]
+    fn a_set_read_from_static_memory_borrows_its_contexts_and_is_the_same_set() {
+        static DUMP: &[u8] = include_bytes!("../../assets/default_newlines.packdump");
+        let set = SyntaxSet::from_uncompressed_static(DUMP).unwrap();
+        assert!(set
+            .syntaxes
+            .iter()
+            .all(|syntax| matches!(syntax.serialized_lazy_contexts, Cow::Borrowed(_))));
+        assert!(crate::dumps::plain_binary(&set) == DUMP);
+        let owned: SyntaxSet = crate::dumps::from_uncompressed_data(DUMP).unwrap();
+        let line = "fn main() { let x = \"a\"; }\n";
+        let ops = |set: &SyntaxSet| {
+            let rust = set.find_syntax_by_extension("rs").unwrap();
+            ParseState::new(rust).parse_line(line, set).unwrap().ops
+        };
+        assert_eq!(ops(&set), ops(&owned));
     }
 
     #[test]
@@ -5305,7 +5394,7 @@ contexts:
         let mut builder = SyntaxSetBuilder::new();
         builder.add(syntax);
         let mut ss = builder.build();
-        ss.syntaxes[0].serialized_lazy_contexts = b"not-a-dump".to_vec();
+        ss.syntaxes[0].serialized_lazy_contexts = Cow::Borrowed(b"not-a-dump");
         let mut state = ParseState::new(&ss.syntaxes[0]);
         let err = state
             .parse_line("x\n", &ss)
@@ -5333,7 +5422,7 @@ contexts:
             let at = plain.len() - layout.tail.len() - layout.contexts.len();
             let bytes = at + layout.bounds[other] as usize..at + layout.bounds[other + 1] as usize;
             plain[bytes].fill(0xff);
-            ss.syntaxes[0].serialized_lazy_contexts = crate::dumps::compress(&plain);
+            ss.syntaxes[0].serialized_lazy_contexts = Cow::Owned(crate::dumps::compress(&plain));
             let err = ParseState::new(&ss.syntaxes[0])
                 .parse_line("x\n", &ss)
                 .expect_err("a damaged context is an error");

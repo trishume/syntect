@@ -172,6 +172,14 @@ pub fn from_uncompressed_dump_file<T: DeserializeOwned, P: AsRef<Path>>(
 /// macro.
 #[cfg(feature = "dump-load")]
 pub fn from_uncompressed_data<T: DeserializeOwned>(v: &[u8]) -> Result<T, DumpError> {
+    from_uncompressed_borrowed(v)
+}
+
+/// [`from_uncompressed_data`] for a `T` that may borrow from `v`.
+#[cfg(feature = "dump-load")]
+pub(crate) fn from_uncompressed_borrowed<'a, T: serde::Deserialize<'a>>(
+    v: &'a [u8],
+) -> Result<T, DumpError> {
     // From the slice, which reads a byte buffer in one copy (#719).
     T::deserialize(serde_wincode::Deserializer::<_>::new(v))
         .map_err(|e| DumpError::Serialize(Box::new(e)))
@@ -239,16 +247,20 @@ impl SyntaxSet {
     pub fn load_defaults_nonewlines() -> SyntaxSet {
         #[cfg(feature = "metadata")]
         {
-            let mut ps: SyntaxSet =
-                from_uncompressed_data(include_bytes!("../assets/default_nonewlines.packdump"))
-                    .unwrap();
+            let mut ps: SyntaxSet = SyntaxSet::from_uncompressed_static(include_bytes!(
+                "../assets/default_nonewlines.packdump"
+            ))
+            .unwrap();
             let metadata = from_binary(include_bytes!("../assets/default_metadata.packdump"));
             ps.metadata = metadata;
             ps
         }
         #[cfg(not(feature = "metadata"))]
         {
-            from_uncompressed_data(include_bytes!("../assets/default_nonewlines.packdump")).unwrap()
+            SyntaxSet::from_uncompressed_static(include_bytes!(
+                "../assets/default_nonewlines.packdump"
+            ))
+            .unwrap()
         }
     }
 
@@ -261,16 +273,20 @@ impl SyntaxSet {
     pub fn load_defaults_newlines() -> SyntaxSet {
         #[cfg(feature = "metadata")]
         {
-            let mut ps: SyntaxSet =
-                from_uncompressed_data(include_bytes!("../assets/default_newlines.packdump"))
-                    .unwrap();
+            let mut ps: SyntaxSet = SyntaxSet::from_uncompressed_static(include_bytes!(
+                "../assets/default_newlines.packdump"
+            ))
+            .unwrap();
             let metadata = from_binary(include_bytes!("../assets/default_metadata.packdump"));
             ps.metadata = metadata;
             ps
         }
         #[cfg(not(feature = "metadata"))]
         {
-            from_uncompressed_data(include_bytes!("../assets/default_newlines.packdump")).unwrap()
+            SyntaxSet::from_uncompressed_static(include_bytes!(
+                "../assets/default_newlines.packdump"
+            ))
+            .unwrap()
         }
     }
 }
