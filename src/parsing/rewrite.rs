@@ -662,8 +662,7 @@ impl RegexRewriterForNoNewlines<'_> {
                         self.parser.next();
                         // Replacing `\n` with `$` in `\n?` or `\n+` would make parsing later fail
                         // with "target of repeat operator is invalid"
-                        let c3 = self.parser.peek();
-                        if c2 == b'n' && c3 != Some(b'?') && c3 != Some(b'+') && c3 != Some(b'*') {
+                        if c2 == b'n' && !self.parser.at_repeat() {
                             result.extend_from_slice(b"$");
                         } else {
                             result.push(c);
@@ -675,7 +674,8 @@ impl RegexRewriterForNoNewlines<'_> {
                 }
                 b'[' => {
                     let (mut content, matches_newline) = self.parser.parse_character_class();
-                    if matches_newline && self.parser.peek() != Some(b'?') {
+                    // Repeated, `(?:[…]|$)*` is refused like `$*` is, so the class stays.
+                    if matches_newline && !self.parser.at_repeat() {
                         result.extend_from_slice(b"(?:");
                         result.append(&mut content);
                         result.extend_from_slice(br"|$)");
@@ -708,6 +708,11 @@ impl Parser<'_> {
 
     pub(crate) fn next(&mut self) {
         self.index += 1;
+    }
+
+    /// Whether a quantifier follows: what a `$` put here could not take.
+    fn at_repeat(&self) -> bool {
+        matches!(self.peek(), Some(b'?' | b'*' | b'+' | b'{'))
     }
 
     pub(crate) fn parse_character_class(&mut self) -> (Vec<u8>, bool) {

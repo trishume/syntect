@@ -1509,6 +1509,10 @@ mod tests {
         assert_eq!(&rewrite(r"[^\n]"), r"[^\n]");
         assert_eq!(&rewrite(r"[^]\n]"), r"[^]\n]");
         assert_eq!(&rewrite(r"[\n]?"), r"[\n]?");
+        assert_eq!(&rewrite(r"[\t\n ]*"), r"[\t\n ]*");
+        assert_eq!(&rewrite(r"[\t\n ]+"), r"[\t\n ]+");
+        assert_eq!(&rewrite(r"[\t\n ]{2}"), r"[\t\n ]{2}");
+        assert_eq!(&rewrite(r"a\n{2}"), r"a\n{2}");
         // Removing the `\n` might result in an empty character class, so we should leave it.
         assert_eq!(&rewrite(r"[\n]"), r"(?:[\n]|$)");
         assert_eq!(&rewrite(r"[]\n]"), r"(?:[]\n]|$)");
