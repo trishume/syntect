@@ -276,6 +276,7 @@ Below is a list of projects using Syntect, in approximate order by how long they
 - [zsh-patina](https://github.com/michel-kraemer/zsh-patina), a blazingly fast Zsh syntax highlighter.
 - [leaf](https://github.com/RivoLink/leaf), a GUI-like terminal Markdown previewer, uses `syntect` for code blocks.
 - [Spekter](https://gitlab.com/hallyhaa/spekter), an instant directory and file diff tool.
+- [Murci](https://github.com/titoBouzout/murci), a native, multiplatform code editor in Rust, uses `syntect` for syntax highlighting.
 
 ## License and Acknowledgements
 
