@@ -422,16 +422,16 @@ pub(crate) fn pattern_runs(
     let mut runs: Vec<PatternRun> = Vec::new();
     while let Some(step) = walk.next_with_id() {
         let (at, _, index) = step?;
-            // Only the context the walk started from has no id, and it is `id`.
-            let at = at.unwrap_or(id);
-            let index = index as u32;
-            match runs.last_mut() {
-                Some(run) if run.context == at && run.to == index => run.to += 1,
-                _ => runs.push(PatternRun {
-                    context: at,
-                    from: index,
-                    to: index + 1,
-                }),
+        // Only the context the walk started from has no id, and it is `id`.
+        let at = at.unwrap_or(id);
+        let index = index as u32;
+        match runs.last_mut() {
+            Some(run) if run.context == at && run.to == index => run.to += 1,
+            _ => runs.push(PatternRun {
+                context: at,
+                from: index,
+                to: index + 1,
+            }),
         }
     }
     Ok(context.runs.0.get_or_init(|| runs.into_boxed_slice()))

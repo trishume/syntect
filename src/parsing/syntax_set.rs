@@ -5275,7 +5275,10 @@ contexts:
             let err = ParseState::new(&ss.syntaxes[0])
                 .parse_line("x\n", &ss)
                 .expect_err("a damaged context is an error");
-            assert!(matches!(err, ParsingError::CorruptLazyContexts(_)), "{reach}: {err}");
+            assert!(
+                matches!(err, ParsingError::CorruptLazyContexts(_)),
+                "{reach}: {err}"
+            );
         }
     }
 

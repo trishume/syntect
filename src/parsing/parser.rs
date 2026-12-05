@@ -3283,11 +3283,13 @@ impl ParseState {
                             // + target.meta_content_scope in the correct order.
                             || cur_context.clear_scopes.is_some()))
                         || context_refs.iter().try_fold(false, |any, r| {
-                            Ok::<_, ParsingError>(any || {
-                                let ctx = r.resolve(syntax_set)?;
-                                !ctx.meta_content_scope.is_empty()
-                                    || (ctx.clear_scopes.is_some() && is_set)
-                            })
+                            Ok::<_, ParsingError>(
+                                any || {
+                                    let ctx = r.resolve(syntax_set)?;
+                                    !ctx.meta_content_scope.is_empty()
+                                        || (ctx.clear_scopes.is_some() && is_set)
+                                },
+                            )
                         })?;
                     if repush {
                         // remove previously pushed meta scopes, so that meta content scopes will be applied in the correct order
