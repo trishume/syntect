@@ -74,6 +74,7 @@
 - Add `HighlightLines::highlight_line_final` and `HighlightLines::finish`, which hand back each line as a `FinalLine` only once no later line can change it ([#617])
 - Scope selectors read `>`, Sublime Text's child operator: `meta.block > keyword` is a `keyword` directly inside a `meta.block` ([#647])
 - A selector path that can match a stack more than one way scores the deepest way, as Sublime Text does: `source string` on `source.html source.js string` counts `source.js`
+- A selector is read from the left as Sublime Text reads it: reading stops at the first thing that is not an operator where one is expected, and a group cut short matches nothing — `(a) b` is `(a)`, and `(a` matches no stack
 - A pattern that spells surrogate code points, which no text holds, loads with fancy-regex too: an item made only of them becomes `\p{Cs}`, and a range reaching into them stops at their edge ([#607])
 - A hidden syntax is loaded without compiling its patterns alone, as a child of `extends` is: a base naming variables only the syntax extending it defines loads, its child colours, and it is not warned about ([#607])
 

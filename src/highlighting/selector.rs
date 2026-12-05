@@ -240,72 +240,111 @@ fn conjoin(a: &ScopeSelector, b: &ScopeSelector) -> ScopeSelector {
     out
 }
 
-/// Union: the loosest, so it is read first and its operands are everything else.
+/// The selector, read from the left as Sublime Text reads it.
+///
+/// What it does with text that is not a selector was asked of Sublime Text
+/// 4206 (`score_selector`): reading stops at the first thing that is not an
+/// operator where one is expected, and the rest is ignored — `(a) z, c` is
+/// `(a)`, and `a)` is `a`. A group that stops before its `)`, or never has
+/// one, matches nothing, and so does anything it is part of: `(a` and
+/// `c & ((a) z)` match no stack at all.
 fn parse_selector_expr(s: &str) -> Result<SelectorExpr, ParseScopeError> {
-    let parts = split_top_level(s, &[',', '|']);
-    let mut out = Vec::with_capacity(parts.len());
-    for part in parts {
-        out.push(parse_conjunction(part)?);
-    }
-    Ok(match out.len() {
-        1 => out.pop().unwrap(),
-        _ => SelectorExpr::Union(out),
-    })
+    Reader { s, at: 0 }.union()
 }
 
-fn parse_conjunction(s: &str) -> Result<SelectorExpr, ParseScopeError> {
-    let parts = split_top_level(s, &['&']);
-    let mut out = Vec::with_capacity(parts.len());
-    for part in parts {
-        out.push(parse_exclusion(part)?);
-    }
-    Ok(match out.len() {
-        1 => out.pop().unwrap(),
-        _ => SelectorExpr::Conjunction(out),
-    })
+struct Reader<'a> {
+    s: &'a str,
+    at: usize,
 }
 
-/// A `-` is an operator only with whitespace in front of it: scope names carry
-/// dashes (`meta.function.local-symbol`) and always have. Or with nothing in
-/// front of it: `- comment` is everything that is not a comment, which Sublime
-/// Text scores 1 on `source.c++`, as it does the empty path.
-fn parse_exclusion(s: &str) -> Result<SelectorExpr, ParseScopeError> {
-    let mut terms = Vec::new();
-    let mut depth = 0usize;
-    let mut last = 0usize;
-    let bytes = s.as_bytes();
-    for (i, c) in s.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            '-' if depth == 0
-                && (s[..i].trim().is_empty() || bytes[i - 1].is_ascii_whitespace()) =>
-            {
-                terms.push(&s[last..i]);
-                last = i + 1;
-            }
-            _ => {}
+impl<'a> Reader<'a> {
+    fn rest(&self) -> &'a str {
+        &self.s[self.at..]
+    }
+
+    /// Skips whitespace, and says whether any was there.
+    fn skip_space(&mut self) -> bool {
+        let rest = self.rest();
+        let trimmed = rest.trim_start();
+        self.at += rest.len() - trimmed.len();
+        trimmed.len() < rest.len()
+    }
+
+    /// Takes `c` if it is next, after any whitespace.
+    fn eat(&mut self, c: char) -> bool {
+        let at = self.at;
+        self.skip_space();
+        if self.rest().starts_with(c) {
+            self.at += c.len_utf8();
+            return true;
         }
+        self.at = at;
+        false
     }
-    terms.push(&s[last..]);
-    let first = parse_primary(terms[0])?;
-    if terms.len() == 1 {
-        return Ok(first);
-    }
-    let mut minus = Vec::with_capacity(terms.len() - 1);
-    for term in &terms[1..] {
-        minus.push(parse_primary(term)?);
-    }
-    Ok(SelectorExpr::Exclusion(Box::new(first), minus))
-}
 
-/// A group, or a plain descendant path.
-fn parse_primary(s: &str) -> Result<SelectorExpr, ParseScopeError> {
-    let trimmed = s.trim();
-    if trimmed.starts_with('(') && ends_the_group(trimmed) {
-        return parse_selector_expr(&trimmed[1..trimmed.len() - 1]);
+    /// Union: the loosest, so its operands are everything else.
+    fn union(&mut self) -> Result<SelectorExpr, ParseScopeError> {
+        let mut parts = vec![self.conjunction()?];
+        while self.eat(',') || self.eat('|') {
+            parts.push(self.conjunction()?);
+        }
+        Ok(match parts.len() {
+            1 => parts.pop().unwrap(),
+            _ => SelectorExpr::Union(parts),
+        })
     }
-    Ok(SelectorExpr::Path(path_of(trimmed)?))
+
+    fn conjunction(&mut self) -> Result<SelectorExpr, ParseScopeError> {
+        let mut parts = vec![self.exclusion()?];
+        while self.eat('&') {
+            parts.push(self.exclusion()?);
+        }
+        Ok(match parts.len() {
+            1 => parts.pop().unwrap(),
+            _ => SelectorExpr::Conjunction(parts),
+        })
+    }
+
+    /// A `-` is an operator after whitespace or a group, and at the start of
+    /// an operand: scope names carry dashes (`meta.function.local-symbol`) and
+    /// always have. `- comment` is everything that is not a comment, which
+    /// Sublime Text scores 1 on `source.c++`, as it does the empty path.
+    fn exclusion(&mut self) -> Result<SelectorExpr, ParseScopeError> {
+        let first = self.primary()?;
+        let mut minus = Vec::new();
+        while self.eat('-') {
+            minus.push(self.primary()?);
+        }
+        Ok(match minus.is_empty() {
+            true => first,
+            false => SelectorExpr::Exclusion(Box::new(first), minus),
+        })
+    }
+
+    /// A group, or a plain descendant path.
+    fn primary(&mut self) -> Result<SelectorExpr, ParseScopeError> {
+        if self.eat('(') {
+            let inside = self.union()?;
+            // Cut short: a union of nothing, which matches nothing.
+            return Ok(match self.eat(')') {
+                true => inside,
+                false => SelectorExpr::Union(Vec::new()),
+            });
+        }
+        self.skip_space();
+        let rest = self.rest();
+        let mut end = rest.len();
+        let mut after_space = true;
+        for (i, c) in rest.char_indices() {
+            if matches!(c, ',' | '|' | '&' | '(' | ')') || (c == '-' && after_space) {
+                end = i;
+                break;
+            }
+            after_space = c.is_whitespace();
+        }
+        self.at += end;
+        Ok(SelectorExpr::Path(path_of(&rest[..end])?))
+    }
 }
 
 /// A path's scopes, and each `>` as a scope of its own.
@@ -322,45 +361,6 @@ fn path_of(s: &str) -> Result<ScopeStack, ParseScopeError> {
         }
     }
     Ok(ScopeStack::from_vec(scopes))
-}
-
-/// Whether the `)` that closes this string's leading `(` is its last character
-/// — `(a) & (b)` opens and closes twice and is not one group.
-fn ends_the_group(s: &str) -> bool {
-    let mut depth = 0usize;
-    for (i, c) in s.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return i + c.len_utf8() == s.len();
-                }
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
-/// Split on any of `separators`, ignoring the ones inside parentheses.
-fn split_top_level<'a>(s: &'a str, separators: &[char]) -> Vec<&'a str> {
-    let mut out = Vec::new();
-    let mut depth = 0usize;
-    let mut last = 0usize;
-    for (i, c) in s.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            _ if depth == 0 && separators.contains(&c) => {
-                out.push(&s[last..i]);
-                last = i + c.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    out.push(&s[last..]);
-    out
 }
 
 impl ScopeSelectors {
@@ -697,6 +697,41 @@ mod tests {
         ("a.x b.x a.x b.x", "a > b", 2176),
         ("a.x b.x a.x b.x", "a b", 1152),
         ("a.x b.x c.x a.x b.x c.x", "a > b c", 82944),
+        // What is not a selector: where reading stops, and a group cut short.
+        (
+            "source.php meta.block.php keyword.control.php",
+            "(source.php > meta.block) keyword",
+            52,
+        ),
+        ("a.x b.x c.x", "(a) c", 2),
+        ("a.x b.x c.x", "(a) b", 2),
+        ("a.x b.x c.x", "(a) z", 2),
+        ("a.x b.x c.x", "(z) c", 0),
+        ("a.x b.x c.x", "(a b) c", 18),
+        ("a.x b.x c.x", "(b) a", 16),
+        ("a.x b.x c.x", "a (c)", 2),
+        ("a.x b.x c.x", "a (z)", 2),
+        ("a.x b.x c.x", "z (c)", 0),
+        ("a.x b.x c.x", "(a | z) c", 2),
+        ("a.x b.x c.x", "(a) (c)", 2),
+        ("a.x b.x c.x", "(a) c - b", 2),
+        ("a.x b.x c.x", "(a) - b", 0),
+        ("a.x b.x c.x", "(a)c", 2),
+        ("a.x b.x c.x", "(a) > b", 2),
+        ("a.x b.x c.x", "a", 2),
+        ("a.x b.x c.x", "c", 128),
+        ("a.x b.x c.x", "a c", 130),
+        ("a.x b.x c.x", "(a) z, c", 2),
+        ("a.x b.x c.x", "(a) z | c", 2),
+        ("a.x b.x c.x", "(a) z & c", 2),
+        ("a.x b.x c.x", "a (z), c", 2),
+        ("a.x b.x c.x", "c, (a) z", 128),
+        ("a.x b.x c.x", "(z) a, c", 0),
+        ("a.x b.x c.x", "((a) z) | c", 0),
+        ("a.x b.x c.x", "c & ((a) z)", 0),
+        ("a.x b.x c.x", "(a) c)", 2),
+        ("a.x b.x c.x", "(a", 0),
+        ("a.x b.x c.x", "a)", 2),
     ];
 
     #[test]
