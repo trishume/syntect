@@ -573,28 +573,121 @@ impl ScopeStack {
     ///     .does_match(ScopeStack::from_str("a.b c.d e.f.g").unwrap().as_slice()),
     ///     None);
     /// ```
+    ///
+    /// Where the path can be found in the stack more than one way, the deepest
+    /// way counts, as Sublime Text scores it: `a b` on `a b a b` is the second
+    /// pair. A `>` in the path is the selector operator: see
+    /// [`ScopeSelector`](crate::highlighting::ScopeSelector).
     pub fn does_match(&self, stack: &[Scope]) -> Option<MatchPower> {
         // An empty path is a match of score 1. `ScopeSelector` already
         // returns that and does not call through. This method is public.
         if self.scopes.is_empty() {
             return Some(MatchPower(0o1u64 as f64));
         }
-        let mut sel_index: usize = 0;
-        let mut score: f64 = 0.0;
-        for (i, scope) in stack.iter().enumerate() {
-            let sel_scope = self.scopes[sel_index];
-            if sel_scope.is_prefix_of(*scope) {
-                let len = sel_scope.len();
-                // equivalent to score |= len << (ATOM_LEN_BITS*i) on a large unsigned
-                score += f64::from(len) * f64::from(ATOM_LEN_BITS * (i as u16)).exp2();
-                sel_index += 1;
-                if sel_index >= self.scopes.len() {
-                    return Some(MatchPower(score));
-                }
+        // Each scope as far down the stack as it can be, from the last: that
+        // finds a match whenever there is one, and the deepest. A `>` matches
+        // no scope a stack holds, so a path with one is asked again below
+        // only when this fails, and a match pays nothing for it.
+        let mut end = stack.len();
+        let mut score = 0.0;
+        for sel in self.scopes.iter().rev() {
+            let Some(at) = stack[..end]
+                .iter()
+                .rposition(|scope| sel.is_prefix_of(*scope))
+            else {
+                let child = *CHILD;
+                return match self.scopes.contains(&child) {
+                    true => self.does_match_with_children(stack, child),
+                    false => None,
+                };
+            };
+            score += atoms_at(sel.len(), at);
+            end = at;
+        }
+        Some(MatchPower(score))
+    }
+
+    /// [`does_match`](Self::does_match) for a path holding `>`.
+    ///
+    /// What each `>` means was asked of Sublime Text 4206 (`score_selector`):
+    /// between two scopes, one step down the stack each — `a > > b` is `b`
+    /// two below `a`; in front of the first, at least that many scopes above
+    /// it; after the last, at least that many below it; alone, that many steps
+    /// anywhere. Each step scores as one atom at the scope it steps onto.
+    fn does_match_with_children(&self, stack: &[Scope], child: Scope) -> Option<MatchPower> {
+        // Each scope of the path, with how many `>` stand in front of it.
+        let mut elements: Vec<(Scope, usize)> = Vec::new();
+        let mut run = 0;
+        for &token in &self.scopes {
+            if token == child {
+                run += 1;
+            } else {
+                elements.push((token, run));
+                run = 0;
             }
         }
-        None
+        let trailing = run;
+        let n = stack.len();
+        let steps = |to: usize, count: usize| -> f64 {
+            (to + 1 - count..=to).map(|depth| atoms_at(1, depth)).sum()
+        };
+        if elements.is_empty() {
+            // Steps alone count where they are deepest.
+            return (n > trailing).then(|| MatchPower(steps(n - 1, trailing)));
+        }
+        let m = elements.len();
+        // `reach[i * n + p]`: the path up to element `i` fits with `i` at `p`.
+        let mut reach = vec![false; m * n];
+        for (i, &(scope, before)) in elements.iter().enumerate() {
+            // Whether element `i - 1` fits somewhere above `p`.
+            let mut above = false;
+            for p in 0..n {
+                reach[i * n + p] = scope.is_prefix_of(stack[p])
+                    && match (i, before) {
+                        (0, _) => p >= before,
+                        (_, 0) => above,
+                        (_, k) => p >= k && reach[(i - 1) * n + p - k],
+                    };
+                above |= i > 0 && reach[(i - 1) * n + p];
+            }
+        }
+        // The deepest placement scores highest: the last element as far down
+        // as the `>` after it leave room for, and each before it likewise.
+        let mut p = (0..n.checked_sub(trailing)?)
+            .rev()
+            .find(|&p| reach[(m - 1) * n + p])?;
+        let mut score = match trailing {
+            0 => 0.0,
+            k => steps(p + k, k),
+        };
+        for i in (0..m).rev() {
+            let (scope, before) = elements[i];
+            score += atoms_at(scope.len(), p);
+            if before > 0 {
+                score += steps(p, before);
+            }
+            if i == 0 {
+                break;
+            }
+            p = match before {
+                0 => (0..p).rev().find(|&q| reach[(i - 1) * n + q])?,
+                k => p - k,
+            };
+        }
+        Some(MatchPower(score))
     }
+}
+
+/// The selector operator `>`, held in a selector's path as a scope of its own:
+/// what Sublime Text's build 4201 calls the child operator. No scope a parse
+/// pushes is named `>`, so a stack never holds it.
+pub(crate) static CHILD: LazyLock<Scope> =
+    LazyLock::new(|| Scope::new(">").expect("`>` is a scope name of one atom"));
+
+/// What `atoms` atoms of a selector matched at `depth` of a stack score:
+/// `atoms << (ATOM_LEN_BITS * depth)` on an unsigned too large to have.
+fn atoms_at(atoms: u32, depth: usize) -> f64 {
+    f64::from(atoms) * f64::from(ATOM_LEN_BITS * (depth as u16)).exp2()
 }
 
 impl FromStr for ScopeStack {

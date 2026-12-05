@@ -1,6 +1,6 @@
 /// Code based on <https://github.com/defuz/sublimate/blob/master/src/core/syntax/scope.rs>
 /// released under the MIT license by @defuz
-use crate::parsing::{MatchPower, ParseScopeError, Scope, ScopeStack};
+use crate::parsing::{MatchPower, ParseScopeError, Scope, ScopeStack, CHILD};
 use serde_derive::{Deserialize, Serialize};
 use std::str::FromStr;
 
@@ -8,6 +8,10 @@ use std::str::FromStr;
 /// exclude from being matched.
 ///
 /// You probably want [`ScopeSelectors`] which is this but with union support.
+///
+/// A path may hold `>`, the child operator, as a scope of its own:
+/// `meta.block > keyword` is a `keyword` directly inside a `meta.block`. See
+/// [`ScopeStack::does_match`] for what it means at either end.
 ///
 /// [`ScopeSelectors`]: struct.ScopeSelectors.html
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -84,7 +88,7 @@ impl ScopeSelector {
 
     /// If this selector is really just a single scope, return it
     pub fn extract_single_scope(&self) -> Option<Scope> {
-        // A conjunction is not a single scope either.
+        // A conjunction is not a single scope either, and a lone `>` is a step.
         if self.path.len() > 1
             || !self.excludes.is_empty()
             || !self.conjuncts.is_empty()
@@ -92,10 +96,13 @@ impl ScopeSelector {
         {
             return None;
         }
-        Some(self.path.as_slice()[0])
+        Some(self.path.as_slice()[0]).filter(|&scope| scope != *CHILD)
     }
 
     /// Extract all selectors for generating CSS
+    ///
+    /// A `>` in the path comes back as the scope named `>`, which CSS reads as
+    /// its own child combinator.
     pub fn extract_scopes(&self) -> Vec<Scope> {
         // Including the ones a `&` requires — they are as
         // much a part of what this selector is about as the path is.
@@ -135,6 +142,8 @@ impl FromStr for ScopeSelector {
 /// - ` -` — exclusion, tighter still, and written with a space in front so that
 ///   a scope name may contain a dash (`entity.name.function.post-blit`)
 /// - `( … )` — grouping
+/// - `>` — the child operator of build 4201, inside a path, with or without
+///   spaces round it (`meta.block>keyword`)
 ///
 /// The precedence was asked of Sublime Text rather than assumed:
 /// `source.c | source.c++ & comment.block` matches a bare `source.c` (score 4),
@@ -296,7 +305,23 @@ fn parse_primary(s: &str) -> Result<SelectorExpr, ParseScopeError> {
     if trimmed.starts_with('(') && ends_the_group(trimmed) {
         return parse_selector_expr(&trimmed[1..trimmed.len() - 1]);
     }
-    Ok(SelectorExpr::Path(ScopeStack::from_str(trimmed)?))
+    Ok(SelectorExpr::Path(path_of(trimmed)?))
+}
+
+/// A path's scopes, and each `>` as a scope of its own.
+fn path_of(s: &str) -> Result<ScopeStack, ParseScopeError> {
+    let mut scopes = Vec::new();
+    for word in s.split_whitespace() {
+        for (i, name) in word.split('>').enumerate() {
+            if i > 0 {
+                scopes.push(*CHILD);
+            }
+            if !name.is_empty() {
+                scopes.push(Scope::from_str(name)?);
+            }
+        }
+    }
+    Ok(ScopeStack::from_vec(scopes))
 }
 
 /// Whether the `)` that closes this string's leading `(` is its last character
@@ -529,6 +554,149 @@ mod tests {
         ),
         ("source.js string.quoted", "  string  ", 16),
         ("source.js string.quoted", "source.js   string", 20),
+        // The child operator, `>`, and which alignment of a path counts.
+        (
+            "source.php meta.block.php keyword.control.php",
+            "source > keyword",
+            0,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "meta.block > keyword",
+            288,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "source.php > > keyword.control",
+            404,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "meta.block keyword",
+            160,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "source.php > meta.block > keyword",
+            308,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "source.php > > > keyword",
+            0,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "source.php > keyword.control",
+            0,
+        ),
+        (
+            "source.x meta.block.x string.x meta.block.x keyword.x",
+            "meta.block > keyword",
+            18432,
+        ),
+        (
+            "source.x meta.block.x string.x keyword.x",
+            "meta.block > keyword",
+            0,
+        ),
+        (
+            "source.x meta.block.x string.x keyword.x",
+            "meta.block > > keyword",
+            2208,
+        ),
+        (
+            "source.x meta.block.x string.x keyword.x",
+            "meta.block > > > keyword",
+            0,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "> source",
+            0,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "> meta.block",
+            48,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "> > meta.block",
+            0,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "keyword >",
+            0,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "meta.block >",
+            160,
+        ),
+        ("source.php meta.block.php keyword.control.php", ">", 128),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "meta.block>keyword",
+            288,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "meta.block >keyword",
+            288,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "meta.block>> keyword",
+            0,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "source > keyword, meta.block > keyword",
+            288,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "meta.block > keyword - source",
+            0,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "keyword - meta.block > keyword",
+            0,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "keyword - source > keyword",
+            128,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "source & meta.block > keyword",
+            288,
+        ),
+        (
+            "source.php meta.block.php keyword.control.php",
+            "(meta.block > keyword) & source",
+            288,
+        ),
+        ("a.x b.x c.x d.x", "b >", 144),
+        ("a.x b.x c.x d.x", "b > >", 1168),
+        ("a.x b.x c.x d.x", "b > > >", 0),
+        ("a.x b.x c.x d.x", "c > >", 0),
+        ("a.x b.x c.x d.x", "> > c", 272),
+        ("a.x b.x c.x d.x", "> b > c", 288),
+        ("a.x b.x c.x d.x", "> c", 256),
+        ("a.x", ">", 0),
+        ("a.x", "> >", 0),
+        ("a.x b.x", "> >", 0),
+        ("a.x b.x c.x d.x", "> >", 1152),
+        ("a.x b.x c.x d.x", ">", 1024),
+        ("a.x b.x c.x d.x", "> > > > >", 0),
+        ("a.x b.x a.x b.x", "a > b", 2176),
+        ("a.x b.x a.x b.x", "a b", 1152),
+        ("a.x b.x c.x a.x b.x c.x", "a > b c", 82944),
     ];
 
     #[test]
@@ -566,6 +734,44 @@ mod tests {
             }
         }
     }
+    /// Sublime Text scores `a b` on `a b a b` 1152: one atom at depth 2 and one
+    /// at depth 3, so the second pair, not the first one found.
+    #[test]
+    fn a_path_counts_where_it_is_deepest() {
+        use std::str::FromStr;
+        let stack = ScopeStack::from_str("a.x b.x a.x b.x").unwrap();
+        let atom = |depth: u16| f64::from(crate::parsing::ATOM_LEN_BITS * depth).exp2();
+        assert_eq!(
+            ScopeStack::from_str("a b")
+                .unwrap()
+                .does_match(stack.as_slice()),
+            Some(MatchPower(atom(2) + atom(3)))
+        );
+        // And `>` on top: `b` and the step onto it, at depth 3.
+        assert_eq!(
+            ScopeSelector::from_str("a > b")
+                .unwrap()
+                .does_match(stack.as_slice()),
+            Some(MatchPower(atom(2) + 2.0 * atom(3)))
+        );
+    }
+
+    /// A lone `>` is a step, not a scope a theme can file a style under.
+    #[test]
+    fn a_lone_child_operator_is_not_a_single_scope() {
+        use std::str::FromStr;
+        let lone = ScopeSelector::from_str(">").unwrap();
+        assert_eq!(lone.extract_single_scope(), None);
+        let stack = ScopeStack::from_str("a.x b.x").unwrap();
+        assert!(lone.does_match(stack.as_slice()).is_some());
+        assert_eq!(
+            ScopeSelector::from_str("keyword")
+                .unwrap()
+                .extract_single_scope(),
+            Some(Scope::new("keyword").unwrap())
+        );
+    }
+
     #[test]
     fn selectors_work() {
         use std::str::FromStr;

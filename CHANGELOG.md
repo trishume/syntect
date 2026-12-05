@@ -72,6 +72,8 @@
 - A context whose packed bytes are damaged is `ParsingError::CorruptLazyContexts` wherever a parse first reaches it, not a panic
 - `HighlightLines` and `ClassedHTMLGenerator` apply the corrections a cross-line `fail` sends back in `ParseLineOutput::replayed`: they dropped them, and drew the lines after a revised one from the reading the parser had abandoned
 - Add `HighlightLines::highlight_line_final` and `HighlightLines::finish`, which hand back each line as a `FinalLine` only once no later line can change it ([#617])
+- Scope selectors read `>`, Sublime Text's child operator: `meta.block > keyword` is a `keyword` directly inside a `meta.block` ([#647])
+- A selector path that can match a stack more than one way scores the deepest way, as Sublime Text does: `source string` on `source.html source.js string` counts `source.js`
 
 ### Dependencies
 

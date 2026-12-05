@@ -4,7 +4,7 @@ use crate::escape::Escape;
 use crate::highlighting::{Color, FontStyle, Style, Theme};
 use crate::parsing::{
     lock_global_scope_repo, take_corrections, BasicScopeStackOp, Held, ParseState, Scope,
-    ScopeStack, ScopeStackOp, SyntaxReference, SyntaxSet,
+    ScopeStack, ScopeStackOp, SyntaxReference, SyntaxSet, CHILD,
 };
 use crate::util::LinesWithEndings;
 use crate::Error;
@@ -251,7 +251,11 @@ pub fn css_for_theme_with_class_style(theme: &Theme, style: ClassStyle) -> Resul
         for scope_selector in &i.scope.selectors {
             let scopes = scope_selector.extract_scopes();
             for k in &scopes {
-                scope_to_selector(&mut css, *k, style);
+                // `>` is CSS's child combinator too, and nested spans are the stack.
+                match *k == *CHILD {
+                    true => css.push('>'),
+                    false => scope_to_selector(&mut css, *k, style),
+                }
                 css.push(' '); // join multiple scopes
             }
             css.pop(); // remove trailing space
@@ -864,5 +868,31 @@ mod revised_tests {
             );
             assert_eq!(html.matches("source revised").count(), 1, "{html}");
         }
+    }
+}
+
+#[cfg(test)]
+mod child_css_tests {
+    use super::*;
+    use crate::highlighting::{ScopeSelectors, StyleModifier, ThemeItem};
+    use std::str::FromStr;
+
+    /// `>` in a theme's selector is CSS's child combinator, which is what nested
+    /// spans make of a scope directly inside another.
+    #[test]
+    fn the_child_operator_is_written_as_the_css_combinator() {
+        let theme = Theme {
+            scopes: vec![ThemeItem {
+                scope: ScopeSelectors::from_str("meta.block>keyword").unwrap(),
+                style: StyleModifier {
+                    foreground: Some(Color::BLACK),
+                    background: None,
+                    font_style: None,
+                },
+            }],
+            ..Theme::default()
+        };
+        let css = css_for_theme_with_class_style(&theme, ClassStyle::Spaced).unwrap();
+        assert!(css.contains(".meta.block > .keyword {"), "{css}");
     }
 }
