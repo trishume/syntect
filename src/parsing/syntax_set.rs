@@ -429,6 +429,7 @@ impl Clone for LazyContexts {
 /// A syntax's contexts unpacked all at once, with what only a merge reads.
 struct Unpacked {
     variables: HashMap<String, String>,
+    lines_include_newline: bool,
     names: Vec<String>,
     contexts: Vec<Context>,
     written: Vec<(Site, ContextReference)>,
@@ -464,10 +465,6 @@ pub struct SyntaxSetBuilder {
     syntaxes: Vec<SyntaxDefinition>,
     path_syntaxes: Vec<(String, usize)>,
     warnings: Vec<String>,
-    /// Tracks the `lines_include_newline` flag from the most recent
-    /// `add_from_folder` call. Used by `resolve_extends` to re-resolve
-    /// regexes with the correct newline mode after merging parent variables.
-    lines_include_newline: bool,
     /// The syntaxes of the set `into_builder` was called on, still packed, in
     /// front of `syntaxes`. `build` unpacks only those a merge changes or
     /// reads; the rest go into the new set as they are (#562).
@@ -734,18 +731,10 @@ impl SyntaxSet {
             ..
         } = self;
 
-        // The newline mode the set was built in, which a child added with
-        // `add` is resolved in too. Any syntax says it; one whose bytes do not
-        // read says so itself when the build or a parse reaches it.
-        let lines_include_newline = syntaxes
-            .iter()
-            .find_map(|syntax| syntax.head().ok())
-            .is_some_and(|head| head.lines_include_newline);
         SyntaxSetBuilder {
             syntaxes: Vec::new(),
             path_syntaxes,
             warnings: Vec::new(),
-            lines_include_newline,
             built: syntaxes,
             materialized: OnceLock::new(),
             #[cfg(feature = "metadata")]
@@ -1161,6 +1150,7 @@ impl Unpacked {
         }
         Ok(Unpacked {
             variables: layout.head.variables,
+            lines_include_newline: layout.head.lines_include_newline,
             names,
             contexts,
             written,
@@ -1203,6 +1193,7 @@ impl SyntaxReference {
         let definition = SyntaxDefinition {
             contexts,
             variables: lazy.variables,
+            lines_include_newline: lazy.lines_include_newline,
             ..self.placeholder()
         };
         Ok((definition, plain))
@@ -1210,6 +1201,7 @@ impl SyntaxReference {
 
     /// The definition standing in for this syntax in a build that leaves it
     /// packed: its name and scope, which is what resolving a reference asks.
+    /// It has no patterns, so no newline mode: the packed bytes keep theirs.
     fn placeholder(&self) -> SyntaxDefinition {
         SyntaxDefinition {
             name: self.name.clone(),
@@ -1221,6 +1213,7 @@ impl SyntaxReference {
             contexts: HashMap::new(),
             extends: vec![],
             version: self.version,
+            lines_include_newline: false,
         }
     }
 }
@@ -1326,7 +1319,6 @@ impl SyntaxSetBuilder {
         folder: P,
         lines_include_newline: bool,
     ) -> Result<(), LoadingError> {
-        self.lines_include_newline = lines_include_newline;
         for entry in crate::utils::walk_dir(folder).sort_by(|a, b| a.file_name().cmp(b.file_name()))
         {
             let entry = entry.map_err(|e| LoadingError::WalkDir(Box::new(e)))?;
@@ -1397,7 +1389,6 @@ impl SyntaxSetBuilder {
             syntaxes: syntax_definitions,
             path_syntaxes,
             mut warnings,
-            lines_include_newline,
             built,
             materialized: _,
         } = self;
@@ -1406,7 +1397,6 @@ impl SyntaxSetBuilder {
             syntaxes: syntax_definitions,
             path_syntaxes,
             mut warnings,
-            lines_include_newline,
             built,
             materialized: _,
             raw_metadata,
@@ -1450,7 +1440,7 @@ impl SyntaxSetBuilder {
 
         // Extends resolution phase: merge parent contexts/variables into children
         let (syntax_definitions, extends_warnings) =
-            Self::resolve_extends(syntax_definitions, &path_syntaxes, lines_include_newline);
+            Self::resolve_extends(syntax_definitions, &path_syntaxes);
         warnings.extend(extends_warnings);
 
         // And only now are the regexes final, so only now can
@@ -1467,7 +1457,8 @@ impl SyntaxSetBuilder {
             })
             .collect();
 
-        let mut syntax_variables = Vec::new();
+        // What each syntax packs ahead of its contexts: its variables and newline mode.
+        let mut heads = Vec::new();
         let mut syntaxes = Vec::with_capacity(syntax_definitions.len());
         let mut all_context_ids = Vec::new();
         let mut all_contexts = vec![Vec::new(); syntax_definitions.len()];
@@ -1483,6 +1474,7 @@ impl SyntaxSetBuilder {
                 contexts,
                 extends: _,
                 version,
+                lines_include_newline,
             } = syntax_definition;
 
             let mut context_ids = HashMap::new();
@@ -1511,7 +1503,7 @@ impl SyntaxSetBuilder {
                 links: Vec::new(),
             };
             syntaxes.push(syntax);
-            syntax_variables.push(variables);
+            heads.push((variables, lines_include_newline));
             all_context_ids.push(context_ids);
         }
 
@@ -1598,14 +1590,16 @@ impl SyntaxSetBuilder {
         //  * the algorithms above
         //  * the borrow checker
         // makes it necessary to set these up as the last step.
-        let packing = syntax_variables
+        let packing = heads
             .into_iter()
             .zip(all_context_ids)
             .zip(all_contexts)
             .zip(all_linked)
             .zip(before);
-        for (syntax, ((((variables, context_ids), contexts), linked), before)) in
-            syntaxes.iter_mut().zip(packing)
+        for (
+            syntax,
+            (((((variables, lines_include_newline), context_ids), contexts), linked), before),
+        ) in syntaxes.iter_mut().zip(packing)
         {
             let compressed = match before {
                 Some(Before::Packed(kept)) => {
@@ -1731,7 +1725,6 @@ impl SyntaxSetBuilder {
     fn resolve_extends(
         syntax_definitions: Vec<SyntaxDefinition>,
         _path_syntaxes: &[(String, usize)],
-        _lines_include_newline: bool,
     ) -> (Vec<SyntaxDefinition>, Vec<String>) {
         (syntax_definitions, Vec::new())
     }
@@ -1744,7 +1737,6 @@ impl SyntaxSetBuilder {
     fn resolve_extends(
         mut syntax_definitions: Vec<SyntaxDefinition>,
         path_syntaxes: &[(String, usize)],
-        lines_include_newline: bool,
     ) -> (Vec<SyntaxDefinition>, Vec<String>) {
         let mut warnings = Vec::new();
         // The patterns re-resolution has compiled, for all the children at once:
@@ -2076,7 +2068,7 @@ impl SyntaxSetBuilder {
                             scope_repo: &mut scope_repo,
                             variables: child.variables.clone(),
                             backref_regex: Regex::new(r"\\\d".into()),
-                            lines_include_newline,
+                            lines_include_newline: child.lines_include_newline,
                             version: child.version,
                             defer_regex_validation: false,
                             validated: HashSet::new(),
@@ -2085,11 +2077,9 @@ impl SyntaxSetBuilder {
                     );
                 }
 
-                if let Err(e) = crate::parsing::yaml_load::re_resolve_all_regexes(
-                    child,
-                    lines_include_newline,
-                    &mut validated,
-                ) {
+                if let Err(e) =
+                    crate::parsing::yaml_load::re_resolve_all_regexes(child, &mut validated)
+                {
                     warnings.push(format!(
                         "failed to re-resolve regexes for '{}' after extends: {}",
                         child.name, e
@@ -2145,12 +2135,8 @@ impl SyntaxSetBuilder {
                 // Its regexes were loaded unvalidated, waiting for the
                 // parent's variables; one that cannot compile panics the first
                 // search that reaches it (#564), so it keeps none.
-                if crate::parsing::yaml_load::re_resolve_all_regexes(
-                    syntax,
-                    lines_include_newline,
-                    &mut validated,
-                )
-                .is_err()
+                if crate::parsing::yaml_load::re_resolve_all_regexes(syntax, &mut validated)
+                    .is_err()
                 {
                     syntax.contexts.clear();
                 }
@@ -2171,7 +2157,7 @@ impl SyntaxSetBuilder {
                             scope_repo: &mut scope_repo,
                             variables: syntax.variables.clone(),
                             backref_regex: Regex::new(r"\\\d".into()),
-                            lines_include_newline,
+                            lines_include_newline: syntax.lines_include_newline,
                             version: syntax.version,
                             defer_regex_validation: false,
                             validated: HashSet::new(),
@@ -2753,24 +2739,30 @@ contexts:
         assert!(scopes_of(&merged, "Base", "a\n").contains("a.base"));
     }
 
-    /// A child added to a set built for lines that end in a newline is
-    /// resolved for them too: its `\n` is not made a `$`, which would end the
-    /// match before the newline.
+    /// A child is made again after `extends` for the lines it was loaded
+    /// for, whatever else the builder holds: its `\n` is not made a `$`, which
+    /// would end the match before the newline. Built with its parent, and
+    /// added to a set its parent is already in.
     #[cfg(feature = "yaml-load")]
     #[test]
-    fn a_child_added_to_a_built_set_is_resolved_in_its_newline_mode() {
+    fn a_child_is_resolved_for_the_lines_it_was_loaded_for() {
+        const BASE: &str =
+            "name: Base\nscope: source.base\ncontexts:\n  main:\n    - include: things\n  things: []\n";
+        const CHILD: &str = "name: Child\nscope: source.child\nextends: Base.sublime-syntax\ncontexts:\n  things:\n    - match: 'a\\n'\n      scope: a.child\n";
         let mut builder = SyntaxSetBuilder::new();
-        // What `add_from_folder` records when it reads definitions.
-        builder.lines_include_newline = true;
-        builder.add(definition(PLAIN));
-        builder.add(definition(
-            "name: Base\nscope: source.base\ncontexts:\n  main:\n    - include: things\n  things: []\n",
-        ));
+        for yaml in [PLAIN, BASE, CHILD] {
+            builder.add(definition(yaml));
+        }
+        let together = builder.build();
+        let scopes = scopes_of(&together, "Child", "a\n");
+        assert!(scopes.contains("(2, Pop(1))"), "{scopes}");
+
+        let mut builder = SyntaxSetBuilder::new();
+        for yaml in [PLAIN, BASE] {
+            builder.add(definition(yaml));
+        }
         let mut builder = builder.build().into_builder();
-        assert!(builder.lines_include_newline);
-        builder.add(definition(
-            "name: Child\nscope: source.child\nextends: Base.sublime-syntax\ncontexts:\n  things:\n    - match: 'a\\n'\n      scope: a.child\n",
-        ));
+        builder.add(definition(CHILD));
         let merged = builder.build();
         let scopes = scopes_of(&merged, "Child", "a\n");
         assert!(scopes.contains("(2, Pop(1))"), "{scopes}");
@@ -2884,6 +2876,7 @@ contexts:
             contexts: HashMap::new(),
             extends: vec![],
             version: 1,
+            lines_include_newline: false,
         };
 
         builder.add(cmake_dummy_syntax);
@@ -5134,6 +5127,7 @@ contexts:
             contexts: HashMap::new(),
             extends: vec![],
             version: 1,
+            lines_include_newline: false,
         };
         // The same package twice, as a second `add_from_folder` leaves it.
         let syntax_definitions = vec![syntax("JSX", "source.jsx"), syntax("JSX", "source.jsx")];
@@ -5173,6 +5167,7 @@ contexts:
             contexts: HashMap::new(),
             extends: vec![],
             version: 1,
+            lines_include_newline: false,
         };
 
         let syntax_definitions = vec![syntax];

@@ -863,6 +863,7 @@ pub syntect::parsing::syntax_definition::SyntaxDefinition::extends: alloc::vec::
 pub syntect::parsing::syntax_definition::SyntaxDefinition::file_extensions: alloc::vec::Vec<alloc::string::String>
 pub syntect::parsing::syntax_definition::SyntaxDefinition::first_line_match: core::option::Option<alloc::string::String>
 pub syntect::parsing::syntax_definition::SyntaxDefinition::hidden: bool
+pub syntect::parsing::syntax_definition::SyntaxDefinition::lines_include_newline: bool
 pub syntect::parsing::syntax_definition::SyntaxDefinition::name: alloc::string::String
 pub syntect::parsing::syntax_definition::SyntaxDefinition::scope: syntect::parsing::Scope
 pub syntect::parsing::syntax_definition::SyntaxDefinition::variables: std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>
@@ -1228,6 +1229,7 @@ pub syntect::parsing::SyntaxDefinition::extends: alloc::vec::Vec<alloc::string::
 pub syntect::parsing::SyntaxDefinition::file_extensions: alloc::vec::Vec<alloc::string::String>
 pub syntect::parsing::SyntaxDefinition::first_line_match: core::option::Option<alloc::string::String>
 pub syntect::parsing::SyntaxDefinition::hidden: bool
+pub syntect::parsing::SyntaxDefinition::lines_include_newline: bool
 pub syntect::parsing::SyntaxDefinition::name: alloc::string::String
 pub syntect::parsing::SyntaxDefinition::scope: syntect::parsing::Scope
 pub syntect::parsing::SyntaxDefinition::variables: std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>

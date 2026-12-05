@@ -83,6 +83,11 @@ pub struct SyntaxDefinition {
     /// The version of the sublime-syntax format (1 or 2). Default is 1.
     #[serde(default = "default_version")]
     pub version: u32,
+    /// Whether the patterns are made for lines that end in their newline, as
+    /// [`load_from_str`](Self::load_from_str) was told: a pattern made again
+    /// later, after `extends` merges variables, is made for the same lines.
+    #[serde(default)]
+    pub lines_include_newline: bool,
 }
 
 fn default_version() -> u32 {

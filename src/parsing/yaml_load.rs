@@ -223,7 +223,7 @@ impl SyntaxDefinition {
                 })
                 .transpose()?,
             hidden: get_key(h, "hidden", |x| x.as_bool()).unwrap_or(false),
-
+            lines_include_newline: state.lines_include_newline,
             variables: state.variables,
             contexts,
             extends,
@@ -788,9 +788,9 @@ pub(crate) fn filter_captures_to_consuming_groups(syntax: &mut SyntaxDefinition)
 /// extends resolution.
 pub(crate) fn re_resolve_all_regexes(
     syntax: &mut SyntaxDefinition,
-    lines_include_newline: bool,
     validated: &mut HashSet<String>,
 ) -> Result<(), ParseSyntaxError> {
+    let lines_include_newline = syntax.lines_include_newline;
     // Kept as written at load, for want of the parent's variables. Without
     // them TypeScript's `^\#! .* {{shebang_language}}` was `^\#! .*`, and
     // claimed every shebang line there is.
