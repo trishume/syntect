@@ -5,6 +5,7 @@
 ### Breaking changes
 - `MatchOperation::Embed`'s `escape` is a `Box<EscapeInfo>`, which takes a pattern from 1024 bytes to 272 with the prefilter boxed too
 - `MatchPattern::with_prototype` is an `Option<Box<ContextReference>>`
+- `css_for_theme_with_class_style` returns a `String`: it was made fallible in [#432] and has no way to fail ([#468])
 - `SyntaxReference::variables()` reads a syntax's variables from its packed contexts, in place of the field [#540] removes
 - `SyntaxDefinition` struct: new `lines_include_newline` field, the newline mode it was loaded for, which `extends` makes a child's patterns again for
 - `ParsingError` enum: new `RegexCompile` variant, for a pattern the engine cannot compile reached by a search (as [#564] asked)

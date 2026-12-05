@@ -209,11 +209,10 @@ impl<'a> ClassedHTMLGenerator<'a> {
 )]
 pub fn css_for_theme(theme: &Theme) -> String {
     css_for_theme_with_class_style(theme, ClassStyle::Spaced)
-        .expect("Please use `css_for_theme_with_class_style` instead.")
 }
 
 /// Create a complete CSS for a given theme. Can be used inline, or written to a CSS file.
-pub fn css_for_theme_with_class_style(theme: &Theme, style: ClassStyle) -> Result<String, Error> {
+pub fn css_for_theme_with_class_style(theme: &Theme, style: ClassStyle) -> String {
     let mut css = String::new();
 
     css.push_str("/*\n");
@@ -290,7 +289,7 @@ pub fn css_for_theme_with_class_style(theme: &Theme, style: ClassStyle) -> Resul
         css.push_str("}\n");
     }
 
-    Ok(css)
+    css
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -824,7 +823,7 @@ fn main() {
     fn test_css_for_theme_with_class_style_issue_308() {
         let theme_set = ThemeSet::load_defaults();
         let theme = theme_set.themes.get("Solarized (dark)").unwrap();
-        let css = css_for_theme_with_class_style(theme, ClassStyle::Spaced).unwrap();
+        let css = css_for_theme_with_class_style(theme, ClassStyle::Spaced);
         assert!(!css.contains(".c++"));
         assert!(css.contains(".c\\2b \\2b "));
     }
@@ -892,7 +891,7 @@ mod child_css_tests {
             }],
             ..Theme::default()
         };
-        let css = css_for_theme_with_class_style(&theme, ClassStyle::Spaced).unwrap();
+        let css = css_for_theme_with_class_style(&theme, ClassStyle::Spaced);
         assert!(css.contains(".meta.block > .keyword {"), "{css}");
     }
 }
