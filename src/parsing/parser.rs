@@ -46,6 +46,11 @@ pub enum ParsingError {
     /// The syntax's lazy context bytes did not deserialize.
     #[error("syntax context data is corrupt: {0}")]
     CorruptLazyContexts(String),
+    /// A pattern the regex engine cannot compile, reached by a search: one a
+    /// dump carried from a build with the other engine, say. Loading a
+    /// definition refuses such a pattern; a dump is not checked again.
+    #[error("regex {pattern:?} does not compile: {error}")]
+    RegexCompile { pattern: String, error: String },
 }
 
 /// Corrections to lines already handed back, each with the 1-based number of
@@ -1746,10 +1751,13 @@ impl ParseState {
                 .is_some_and(|cached| cached.answers(&entry.regex, start))
             {
                 let mut esc_regions = Region::new();
-                let matched =
-                    entry
-                        .regex
-                        .search(line, start, line.len(), Some(&mut esc_regions), true);
+                let matched = entry.regex.try_search(
+                    line,
+                    start,
+                    line.len(),
+                    Some(&mut esc_regions),
+                    true,
+                )?;
                 *slot = Some(EscapeSearch {
                     regex_str: entry.regex.regex_str().to_owned(),
                     origin: start,
@@ -1814,7 +1822,7 @@ impl ParseState {
                         captures,
                         search_cache,
                         regions,
-                    ) {
+                    )? {
                         let (match_start, match_end) = match_region.pos(0).unwrap();
 
                         // println!("matched pattern {:?} at start {} end {} (pop would loop: {}, min start: {}, initial start: {}, check_pop_loop: {}, stack_len: {})", match_pat, match_start, match_end, pop_would_loop, min_start, start, check_pop_loop, self.stack.len());
@@ -1908,7 +1916,7 @@ impl ParseState {
         captures: Option<&(Region, String)>,
         search_cache: &'c mut SearchCache,
         regions: &'c mut Region,
-    ) -> Option<&'c Region> {
+    ) -> Result<Option<&'c Region>, ParsingError> {
         // println!("{} - {:?} - {:?}", match_pat.regex_str, match_pat.has_captures, cur_level.captures.is_some());
         let match_ptr = match_pat as *const MatchPattern;
 
@@ -1980,22 +1988,25 @@ impl ParseState {
                     region: Region::new(),
                 });
             if !current(filed) {
-                filed.matched = regex.search(
+                filed.matched = regex.try_search(
                     haystack,
                     start,
                     search_end,
                     Some(&mut filed.region),
                     allow_empty,
-                );
+                )?;
                 filed.walk = walk;
                 filed.origin = start;
             }
             filed.matched.then_some(&filed.region)
         } else {
-            let matched = regex.search(haystack, start, search_end, Some(regions), allow_empty);
+            let matched =
+                regex.try_search(haystack, start, search_end, Some(regions), allow_empty)?;
             matched.then_some(&*regions)
         };
-        let region = found?;
+        let Some(region) = found else {
+            return Ok(None);
+        };
         let (match_start, match_end) = region.pos(0).unwrap();
         // Asked on every answer, cached or not: whether a match does anything
         // depends on the state it is found in, and that moves under the cache.
@@ -2017,7 +2028,7 @@ impl ParseState {
             MatchOperation::Fail(ref name) => match_start != match_end || self.can_rewind_to(name),
             _ => true,
         };
-        does_something.then_some(region)
+        Ok(does_something.then_some(region))
     }
 
     /// Returns true if the stack was changed.

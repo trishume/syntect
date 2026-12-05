@@ -46,7 +46,8 @@ struct Compiled {
     /// The pattern before its variables were expanded, kept while a set is
     /// built so `extends` can expand them again; never on an interned regex.
     as_written: Option<Box<str>>,
-    regex: OnceLock<regex_impl::Regex>,
+    /// `None` where the engine cannot compile the pattern.
+    regex: OnceLock<Option<regex_impl::Regex>>,
     prefilter: OnceLock<Option<Box<Prefilter>>>,
     /// Lazily-compiled variant that won't match zero-length strings.
     /// Used for `MatchOperation::None` patterns, where a zero-width match
@@ -716,7 +717,9 @@ impl Regex {
 
     /// Check if the regex matches the given text.
     pub fn is_match(&self, text: &str) -> bool {
-        self.regex().is_match(text)
+        self.compiled()
+            .expect("regex string should be pre-tested")
+            .is_match(text)
     }
 
     /// Search for the pattern in the given text from begin/end positions.
@@ -731,7 +734,10 @@ impl Regex {
     /// other situation (lookaheads used with branch/fail, empty patterns used with pop/set,
     /// escape patterns, variable-substitution helpers, etc.).
     ///
+    /// Panics if the engine cannot compile the pattern: [`try_compile`] says.
+    ///
     /// [`Region`]: struct.Region.html
+    /// [`try_compile`]: Self::try_compile
     pub fn search(
         &self,
         text: &str,
@@ -740,6 +746,38 @@ impl Regex {
         region: Option<&mut Region>,
         allow_empty: bool,
     ) -> bool {
+        self.find(text, begin, end, region, allow_empty)
+            .expect("regex string should be pre-tested")
+    }
+
+    /// [`search`](Self::search), for the parser: a pattern the engine cannot
+    /// compile — one a dump carried from a build with the other engine, or a
+    /// definition made in code — is an error of the line, not a panic (#564).
+    #[cfg(feature = "parsing")]
+    pub(crate) fn try_search(
+        &self,
+        text: &str,
+        begin: usize,
+        end: usize,
+        region: Option<&mut Region>,
+        allow_empty: bool,
+    ) -> Result<bool, crate::parsing::ParsingError> {
+        self.find(text, begin, end, region, allow_empty)
+            .map_err(|error| crate::parsing::ParsingError::RegexCompile {
+                pattern: self.inner.regex_str.to_string(),
+                error: error.to_string(),
+            })
+    }
+
+    /// The search both of those are, or why the pattern does not compile.
+    fn find(
+        &self,
+        text: &str,
+        begin: usize,
+        end: usize,
+        region: Option<&mut Region>,
+        allow_empty: bool,
+    ) -> Result<bool, Box<dyn Error + Send + Sync + 'static>> {
         // The prefilter, in front of whichever engine is
         // about to be asked. It is a necessary condition on the *pattern*, so
         // it holds for the not-empty variant too — that one is this pattern
@@ -759,20 +797,24 @@ impl Regex {
                     // away. `regex-syntax` and Oniguruma are two readings of one
                     // pattern string, and this is where they would disagree.
                     debug_assert!(
-                        !self.regex().search(text, begin, end, None),
+                        !self
+                            .compiled()
+                            .is_ok_and(|regex| regex.search(text, begin, end, None)),
                         "prefilter rejected a line the engine matches: {:?}",
                         self.inner.regex_str
                     );
-                    return false;
+                    return Ok(false);
                 }
             }
         }
-        let Some(regex) = (if allow_empty {
-            Some(self.regex())
+        let regex = if allow_empty {
+            self.compiled()?
         } else {
-            self.regex_not_empty()
-        }) else {
-            return false;
+            match self.regex_not_empty() {
+                Some(regex) => regex,
+                // A pattern that can only match empty, unless it does not compile at all.
+                None => return self.compiled().map(|_| false),
+            }
         };
         // Skipping to the first literal is what Oniguruma does not do for a
         // pattern like `(//+)?\n`, which it tries at every position instead.
@@ -791,7 +833,7 @@ impl Regex {
                 self.inner.regex_str
             );
         }
-        regex.search(text, from, end, region.map(|r| &mut r.region))
+        Ok(regex.search(text, from, end, region.map(|r| &mut r.region)))
     }
 
     /// Whether this pattern got a prefilter at all.
@@ -814,11 +856,14 @@ impl Regex {
             .as_deref()
     }
 
-    fn regex(&self) -> &regex_impl::Regex {
-        self.inner.regex.get_or_init(|| {
-            regex_impl::Regex::new(&self.inner.regex_str)
-                .expect("regex string should be pre-tested")
-        })
+    fn compiled(&self) -> Result<&regex_impl::Regex, Box<dyn Error + Send + Sync + 'static>> {
+        let pattern = &self.inner.regex_str;
+        self.inner
+            .regex
+            .get_or_init(|| regex_impl::Regex::new(pattern).ok())
+            .as_ref()
+            // Compiled again for the reason, which is only ever wanted once.
+            .ok_or_else(|| Self::try_compile(pattern).unwrap_or_else(|| "does not compile".into()))
     }
 
     fn regex_not_empty(&self) -> Option<&regex_impl::Regex> {
@@ -1191,7 +1236,7 @@ mod tests {
             ("(?i)\\bselect", "ſelect"),
         ] {
             let regex = Regex::new(pattern.to_string());
-            let engine = regex.regex().search(text, 0, text.len(), None);
+            let engine = regex.compiled().unwrap().search(text, 0, text.len(), None);
             assert_eq!(
                 regex.search(text, 0, text.len(), None, true),
                 engine,

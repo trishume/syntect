@@ -5248,6 +5248,35 @@ contexts:
         assert!(matches!(err, ParsingError::CorruptLazyContexts(_)), "{err}");
     }
 
+    /// A pattern the engine cannot compile — here put in by hand, as a dump
+    /// built with the other engine would carry it — is an error of the line
+    /// that reaches it, not a panic (#564). A scope-only rule is searched
+    /// without empty matches, which is the other way to compile it.
+    #[test]
+    fn a_pattern_that_does_not_compile_is_an_error_not_a_panic() {
+        for rule in ["      scope: keyword.tiny", "      push: main"] {
+            let yaml = format!(
+                "name: Tiny\nscope: source.tiny\ncontexts:\n  main:\n    - match: 'x'\n{rule}\n"
+            );
+            let mut syntax = SyntaxDefinition::load_from_str(&yaml, true, None).unwrap();
+            for pattern in &mut syntax.contexts.get_mut("main").unwrap().patterns {
+                if let Pattern::Match(rule) = pattern {
+                    rule.regex = Regex::new("x(".into());
+                }
+            }
+            let mut builder = SyntaxSetBuilder::new();
+            builder.add(syntax);
+            let ss = builder.build();
+            let err = ParseState::new(&ss.syntaxes()[0])
+                .parse_line("x\n", &ss)
+                .expect_err("an uncompilable pattern is an error");
+            assert!(
+                matches!(&err, ParsingError::RegexCompile { pattern, .. } if pattern == "x("),
+                "{err}"
+            );
+        }
+    }
+
     fn two_syntax_set() -> SyntaxSet {
         let mut builder = SyntaxSetBuilder::new();
         for (name, word) in [("One", "one"), ("Two", "two")] {

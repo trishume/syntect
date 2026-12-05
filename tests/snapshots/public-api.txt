@@ -975,6 +975,9 @@ pub syntect::parsing::ParsingError::BadMatchIndex(usize)
 pub syntect::parsing::ParsingError::CorruptLazyContexts(alloc::string::String)
 pub syntect::parsing::ParsingError::MissingContext(syntect::parsing::syntax_definition::ContextId)
 pub syntect::parsing::ParsingError::MissingMainContext
+pub syntect::parsing::ParsingError::RegexCompile
+pub syntect::parsing::ParsingError::RegexCompile::error: alloc::string::String
+pub syntect::parsing::ParsingError::RegexCompile::pattern: alloc::string::String
 pub syntect::parsing::ParsingError::TimeLimitExceeded
 pub syntect::parsing::ParsingError::TimeLimitExceeded::timeout: core::time::Duration
 pub syntect::parsing::ParsingError::TokenLimitExceeded
