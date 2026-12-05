@@ -817,10 +817,11 @@ impl SyntaxSet {
 
     #[inline(always)]
     pub(crate) fn get_context(&self, context_id: &ContextId) -> Result<&Context, ParsingError> {
-        let syntax = &self
-            .syntaxes
-            .get(context_id.syntax_index())
-            .ok_or(ParsingError::MissingContext(*context_id))?;
+        // Not `ok_or`: the error it builds up front is dropped through an
+        // out-of-line call on every lookup, and the parser makes several a token.
+        let Some(syntax) = self.syntaxes.get(context_id.syntax_index()) else {
+            return Err(ParsingError::MissingContext(*context_id));
+        };
         let lazy = syntax.lazy_contexts()?;
         let index = context_id.context_index();
         match lazy.contexts.get(index).map(OnceLock::get) {
