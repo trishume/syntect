@@ -66,6 +66,8 @@ jobs:
       run: |
         cd bat
         sed -i 's%\[dependencies.syntect\]%[dependencies.syntect]\npath = "../syntect"%' Cargo.toml
+        # bat's lockfile predates what this syntect asks of its dependencies.
+        cargo update -p syntect --recursive
         cargo build --release # Build bat so we can update the assets
         PATH=$PWD/target/release:$PATH ./assets/create.sh # Update assets with newly built bat
         cargo build --release # Build bat using the newly updated assets
@@ -107,6 +109,8 @@ jobs:
         make assets
         make syntest
         make syntest-fancy
+        make engines
+        make grammars
     - name: Docs
       run: |
         cargo doc
@@ -123,4 +127,12 @@ jobs:
     # Ensure that `cargo check` works across many different feature sets
     - name: Check feature powerset
       run: |
-        cargo hack --feature-powerset --depth=2 --features=regex-fancy --exclude-features=regex-onig check
+        cargo hack --feature-powerset --depth=2 --features=regex-fancy --exclude-features=regex-onig,default,default-onig check
+    # And that the tests, examples and doc examples do: each says what it needs,
+    # and a new one that does not breaks the sets without it.
+    - name: Build tests across the feature powerset
+      run: |
+        cargo hack --feature-powerset --depth=2 --features=regex-fancy --exclude-features=regex-onig,default,default-onig test --no-run
+    - name: Doc tests across the feature powerset
+      run: |
+        cargo hack --feature-powerset --depth=2 --features=regex-fancy --exclude-features=regex-onig,default,default-onig test --doc

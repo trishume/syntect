@@ -289,14 +289,21 @@ impl<'a> Highlighter<'a> {
                 }
             }
         }
-        // So that deeper matching selectors get checked first
-        single_selectors.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        // Filed by first atom, so a push reads only the selectors that can match it.
+        // Stable, and scores tie only between equal scopes, so the result is the same.
+        single_selectors.sort_by_key(|(selector, _)| selector.atom_at(0));
 
         Highlighter {
             theme,
             single_selectors,
             multi_selectors,
         }
+    }
+
+    /// Access the highlighter's theme
+    #[inline]
+    pub fn theme(&self) -> &'a Theme {
+        self.theme
     }
 
     /// The default style in the absence of any matched rules.
@@ -313,11 +320,23 @@ impl<'a> Highlighter<'a> {
         let mut new_style = cur.clone();
 
         let last_scope = path[path.len() - 1];
-        for &(scope, ref modif) in self
-            .single_selectors
-            .iter()
-            .filter(|a| a.0.is_prefix_of(last_scope))
-        {
+        // The empty scope is a prefix of every scope, and files under atom 0.
+        let filed_under = |atom: u16| {
+            let from = self
+                .single_selectors
+                .partition_point(|a| a.0.atom_at(0) < atom);
+            let to = self
+                .single_selectors
+                .partition_point(|a| a.0.atom_at(0) <= atom);
+            &self.single_selectors[from..to]
+        };
+        let first = last_scope.atom_at(0);
+        let candidates = filed_under(0).iter().chain(if first == 0 {
+            [].iter()
+        } else {
+            filed_under(first).iter()
+        });
+        for &(scope, ref modif) in candidates.filter(|a| a.0.is_prefix_of(last_scope)) {
             let single_score = f64::from(scope.len())
                 * f64::from(ATOM_LEN_BITS * ((path.len() - 1) as u16)).exp2();
             new_style.apply(modif, MatchPower(single_score));
@@ -389,11 +408,17 @@ impl<'a> Highlighter<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::highlighting::{Color, FontStyle, Style, ThemeSet};
-    use crate::parsing::{ParseState, ScopeStack};
-    use crate::utils::testdata;
+    use crate::highlighting::{Color, FontStyle, Style};
+    // The tests that parse read the YAML in `testdata/Packages`.
+    #[cfg(feature = "yaml-load")]
+    use crate::{
+        highlighting::ThemeSet,
+        parsing::{ParseState, ScopeStack},
+        utils::testdata,
+    };
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn can_parse() {
         let ps = &*testdata::PACKAGES_SYN_SET;
         let mut state = {
@@ -433,6 +458,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn can_parse_with_highlight_state_from_cache() {
         let ps = &*testdata::PACKAGES_SYN_SET;
         let mut state = {
@@ -606,6 +632,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn test_ranges() {
         let ps = &*testdata::PACKAGES_SYN_SET;
         let mut state = {

@@ -2,7 +2,9 @@
 //! rules, comment markers, and other syntax-specific things.
 
 use std::collections::BTreeMap;
+#[cfg(feature = "yaml-load")]
 use std::fs::File;
+#[cfg(feature = "yaml-load")]
 use std::io::BufReader;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -13,6 +15,7 @@ use serde_derive::{Deserialize, Serialize};
 
 use super::super::highlighting::settings::*;
 use super::super::highlighting::ScopeSelectors;
+#[cfg(feature = "yaml-load")]
 use super::super::LoadingError;
 use super::regex::Regex;
 use super::scope::{MatchPower, Scope};
@@ -140,6 +143,7 @@ impl LoadMetadata {
     ///
     /// [`Metadata`]: struct.Metadata.html
     /// [`RawMetadataEntry`]: struct.RawMetadataEntry.html
+    #[cfg(feature = "yaml-load")]
     pub fn add_raw(&mut self, raw: RawMetadataEntry) {
         self.loaded.push(raw);
     }
@@ -147,7 +151,7 @@ impl LoadMetadata {
     /// Generates a [`MetadataSet`] from a single file
     ///
     /// [`MetadataSet`]: struct.MetadataSet.html
-    #[cfg(test)]
+    #[cfg(all(test, feature = "yaml-load"))]
     pub(crate) fn quick_load(path: &str) -> Result<MetadataSet, LoadingError> {
         let mut loaded = Self::default();
         let raw = RawMetadataEntry::load(path)?;
@@ -241,7 +245,7 @@ impl Metadata {
             })
             .collect::<Vec<_>>();
 
-        metadata_matches.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        metadata_matches.sort_unstable_by_key(|(score, _)| std::cmp::Reverse(*score));
         ScopedMetadata {
             items: metadata_matches,
         }
@@ -518,6 +522,7 @@ impl<'a> ScopedMetadata<'a> {
 }
 
 impl RawMetadataEntry {
+    #[cfg(feature = "yaml-load")]
     pub fn load<P: Into<PathBuf>>(path: P) -> Result<Self, LoadingError> {
         let path: PathBuf = path.into();
         let file = File::open(&path)?;
@@ -529,8 +534,7 @@ impl RawMetadataEntry {
         contents
             .as_object_mut()
             .and_then(|obj| obj.insert("path".into(), path.to_string_lossy().into()));
-        Ok(serde_json::from_value(contents)
-            .map_err(|e| LoadingError::ParseMetadata(Box::new(e)))?)
+        serde_json::from_value(contents).map_err(|e| LoadingError::ParseMetadata(Box::new(e)))
     }
 }
 
@@ -583,10 +587,13 @@ impl<'de> Deserialize<'de> for MetadataSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "yaml-load")]
     use crate::parsing::SyntaxSet;
+    #[cfg(feature = "yaml-load")]
     use std::path::Path;
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn load_raw() {
         let comments_file: &str = "testdata/Packages/Go/Comments.tmPreferences";
         assert!(Path::new(comments_file).exists());
@@ -608,6 +615,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn load_groups() {
         let mut loaded = LoadMetadata::default();
         let indent_file: &str = "testdata/Packages/Rust/Indentation Rules.tmPreferences";
@@ -635,6 +643,7 @@ mod tests {
     /// read — only this one is dropped, and `unindented_line` then answers
     /// `false` for every line of every language.
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn unindented_line_pattern_is_spelled_the_way_the_files_spell_it() {
         let path = "testdata/Packages/C++/Indentation Rules.tmPreferences";
         let metadata = LoadMetadata::quick_load(path).unwrap();
@@ -656,6 +665,7 @@ mod tests {
     /// pasted block keeps the indentation it came with — cannot be written as
     /// one.
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn the_indentation_flags_are_read() {
         let go = LoadMetadata::quick_load("testdata/Packages/Go/Indentation Rules.tmPreferences")
             .unwrap();
@@ -679,6 +689,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn parse_yaml_meta() {
         let path = "testdata/Packages/YAML/Indentation Rules.tmPreferences";
         let metaset = LoadMetadata::quick_load(path).unwrap();
@@ -688,6 +699,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn load_shell_vars() {
         let path = "testdata/Packages/AppleScript/Comments.tmPreferences";
         let metadata = LoadMetadata::quick_load(path).unwrap();
@@ -721,6 +733,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn indent_rust() {
         let ps = SyntaxSet::load_from_folder("testdata/Packages/Rust").unwrap();
 

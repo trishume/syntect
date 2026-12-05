@@ -26,6 +26,7 @@ use flate2::Compression;
 use serde::de::DeserializeOwned;
 #[cfg(feature = "dump-create")]
 use serde::ser::Serialize;
+#[cfg(feature = "dump-create")]
 use std::fs::File;
 #[cfg(feature = "dump-load")]
 use std::io::BufRead;
@@ -61,6 +62,53 @@ pub fn dump_binary<T: Serialize>(o: &T) -> Vec<u8> {
     let mut v = Vec::new();
     dump_to_writer(o, &mut v).unwrap();
     v
+}
+
+/// The bytes [`dump_binary`] compresses, before it does.
+#[cfg(feature = "dump-create")]
+pub(crate) fn plain_binary<T: Serialize>(o: &T) -> Vec<u8> {
+    let mut v = Vec::new();
+    serialize_to_writer_impl(o, &mut v, false).expect("writing to a Vec cannot fail");
+    v
+}
+
+/// A syntax's packed contexts compressed, behind their length, so that
+/// [`decompress`] makes a buffer of exactly that size and never grows one.
+#[cfg(feature = "dump-create")]
+pub(crate) fn compress(plain: &[u8]) -> Vec<u8> {
+    let len = u32::try_from(plain.len()).expect("packed contexts are under 4 GiB");
+    let mut compressed = len.to_le_bytes().to_vec();
+    compress_to(plain, &mut compressed).expect("writing to a Vec cannot fail");
+    compressed
+}
+
+#[cfg(feature = "dump-create")]
+fn compress_to<W: Write>(plain: &[u8], output: W) -> Result<(), DumpError> {
+    let mut encoder = ZlibEncoder::new(output, Compression::best());
+    encoder.write_all(plain)?;
+    encoder.flush()?;
+    // `finish` writes the trailer with `write`, not `flush`. A
+    // `BufWriter` would otherwise drop that buffer and ignore an error.
+    let mut output = encoder.finish()?;
+    output.flush()?;
+    Ok(())
+}
+
+/// What [`compress`] made, decompressed.
+#[cfg(feature = "dump-load")]
+pub(crate) fn decompress(data: &[u8]) -> Result<Vec<u8>, DumpError> {
+    let damaged = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, why);
+    let (len, stream) = data
+        .split_first_chunk::<4>()
+        .ok_or_else(|| damaged("no length"))?;
+    let len = u32::from_le_bytes(*len) as usize;
+    // Deflate expands at most 1032 to 1, so a damaged length cannot reserve more.
+    let mut plain = Vec::with_capacity(len.min(stream.len().saturating_mul(1032)));
+    std::io::Read::read_to_end(&mut ZlibDecoder::new(stream), &mut plain)?;
+    if plain.len() != len {
+        return Err(damaged("not the length it was packed with").into());
+    }
+    Ok(plain)
 }
 
 /// Dumps an encodable object to a file at a given path, in the same format as [`dump_to_writer`]
@@ -110,11 +158,8 @@ pub fn dump_to_uncompressed_file<T: Serialize, P: AsRef<Path>>(
 }
 
 /// The same as [`dump_to_uncompressed_file`], to a writer
-/// rather than to a path.
-///
-/// A caller that caches a merged syntax set with a fingerprint in front of the
-/// dump, so that the two cannot be found disagreeing, needs somewhere to write
-/// it that is not the start of a file.
+/// rather than to a path: for a dump that goes somewhere other than the start
+/// of a file of its own, such as after a header the caller writes first.
 #[cfg(feature = "dump-create")]
 pub fn dump_uncompressed_to_writer<T: Serialize, W: Write>(
     to_dump: &T,
@@ -138,6 +183,14 @@ pub fn from_uncompressed_dump_file<T: DeserializeOwned, P: AsRef<Path>>(
 /// macro.
 #[cfg(feature = "dump-load")]
 pub fn from_uncompressed_data<T: DeserializeOwned>(v: &[u8]) -> Result<T, DumpError> {
+    from_uncompressed_borrowed(v)
+}
+
+/// [`from_uncompressed_data`] for a `T` that may borrow from `v`.
+#[cfg(feature = "dump-load")]
+pub(crate) fn from_uncompressed_borrowed<'a, T: serde::Deserialize<'a>>(
+    v: &'a [u8],
+) -> Result<T, DumpError> {
     // From the slice, which reads a byte buffer in one copy (#719).
     T::deserialize(serde_wincode::Deserializer::<_>::new(v))
         .map_err(|e| DumpError::Serialize(Box::new(e)))
@@ -147,30 +200,21 @@ pub fn from_uncompressed_data<T: DeserializeOwned>(v: &[u8]) -> Result<T, DumpEr
 #[cfg(feature = "dump-create")]
 fn serialize_to_writer_impl<T: Serialize, W: Write>(
     to_dump: &T,
-    output: W,
+    mut output: W,
     use_compression: bool,
 ) -> Result<(), DumpError> {
     // `serde-wincode` writes what `bincode` 1.3 wrote, which is not
     // maintained (RUSTSEC-2025-0141, #694); dumps already on disk still load.
-    fn write<T: Serialize, W: Write>(to_dump: &T, mut output: W) -> Result<(), DumpError> {
-        let mut buf = Vec::new();
-        to_dump
-            .serialize(serde_wincode::Serializer::<_>::new(&mut buf))
-            .map_err(|e| DumpError::Serialize(Box::new(e)))?;
+    let mut buf = Vec::new();
+    to_dump
+        .serialize(serde_wincode::Serializer::<_>::new(&mut buf))
+        .map_err(|e| DumpError::Serialize(Box::new(e)))?;
+    if use_compression {
+        compress_to(&buf, output)
+    } else {
         output.write_all(&buf)?;
         output.flush()?;
         Ok(())
-    }
-    if use_compression {
-        let mut encoder = ZlibEncoder::new(output, Compression::best());
-        write(to_dump, &mut encoder)?;
-        // `finish` writes the trailer with `write`, not `flush`. A
-        // `BufWriter` would otherwise drop that buffer and ignore an error.
-        let mut output = encoder.finish()?;
-        output.flush()?;
-        Ok(())
-    } else {
-        write(to_dump, output)
     }
 }
 
@@ -214,16 +258,20 @@ impl SyntaxSet {
     pub fn load_defaults_nonewlines() -> SyntaxSet {
         #[cfg(feature = "metadata")]
         {
-            let mut ps: SyntaxSet =
-                from_uncompressed_data(include_bytes!("../assets/default_nonewlines.packdump"))
-                    .unwrap();
+            let mut ps: SyntaxSet = SyntaxSet::from_uncompressed_static(include_bytes!(
+                "../assets/default_nonewlines.packdump"
+            ))
+            .unwrap();
             let metadata = from_binary(include_bytes!("../assets/default_metadata.packdump"));
             ps.metadata = metadata;
             ps
         }
         #[cfg(not(feature = "metadata"))]
         {
-            from_uncompressed_data(include_bytes!("../assets/default_nonewlines.packdump")).unwrap()
+            SyntaxSet::from_uncompressed_static(include_bytes!(
+                "../assets/default_nonewlines.packdump"
+            ))
+            .unwrap()
         }
     }
 
@@ -236,16 +284,20 @@ impl SyntaxSet {
     pub fn load_defaults_newlines() -> SyntaxSet {
         #[cfg(feature = "metadata")]
         {
-            let mut ps: SyntaxSet =
-                from_uncompressed_data(include_bytes!("../assets/default_newlines.packdump"))
-                    .unwrap();
+            let mut ps: SyntaxSet = SyntaxSet::from_uncompressed_static(include_bytes!(
+                "../assets/default_newlines.packdump"
+            ))
+            .unwrap();
             let metadata = from_binary(include_bytes!("../assets/default_metadata.packdump"));
             ps.metadata = metadata;
             ps
         }
         #[cfg(not(feature = "metadata"))]
         {
-            from_uncompressed_data(include_bytes!("../assets/default_newlines.packdump")).unwrap()
+            SyntaxSet::from_uncompressed_static(include_bytes!(
+                "../assets/default_newlines.packdump"
+            ))
+            .unwrap()
         }
     }
 }
@@ -274,6 +326,7 @@ mod tests {
     #[test]
     fn can_dump_and_load() {
         use super::*;
+        use crate::parsing::SyntaxSet;
         use crate::utils::testdata;
 
         let ss = &*testdata::PACKAGES_SYN_SET;
@@ -338,7 +391,7 @@ mod tests {
             fn flush(&mut self) -> io::Result<()> {
                 self.flushes = self.flushes.saturating_add(1);
                 if self.flushes > 1 {
-                    Err(io::Error::new(io::ErrorKind::Other, "flush failed"))
+                    Err(io::Error::other("flush failed"))
                 } else {
                     Ok(())
                 }

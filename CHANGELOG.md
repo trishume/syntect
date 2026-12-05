@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Breaking changes
+- `MatchOperation::Embed`'s `escape` is a `Box<EscapeInfo>`, which takes a pattern from 1024 bytes to 272 with the prefilter boxed too
+- `MatchPattern::with_prototype` is an `Option<Box<ContextReference>>`
+- `css_for_theme_with_class_style` returns a `String`: it was made fallible in [#432] and has no way to fail ([#468])
+- `SyntaxReference::variables()` reads a syntax's variables from its packed contexts, in place of the field [#540] removes
+- `SyntaxDefinition` struct: new `lines_include_newline` field, the newline mode it was loaded for, which `extends` makes a child's patterns again for
+- `ParsingError` enum: new `RegexCompile` variant, for a pattern the engine cannot compile reached by a search (as [#564] asked)
+- `MatchIter` yields `Result<(&Context, usize), ParsingError>`: a context that cannot be unpacked ends the walk with its error
+- The dump format changed: a syntax packs its patterns as written ([#541]), each context's length, and its packed contexts' length ahead of their compressed bytes, so a dump written by an earlier version does not load
 
 - `ParseState::parse_line` now returns `Result<ParseLineOutput, ParsingError>` instead of a bare `Vec` [#614]
 - `MatchOperation` enum: new `Branch`, `Fail` [#614], and `Embed` [#615] variants
@@ -26,6 +34,7 @@
 - Gracefully skip syntax files that fail to load and hide syntaxes with unresolved `extends` parents [#610]
 - Add `warnings()` API on `SyntaxSetBuilder` and `SyntaxSet` to replace `eprintln!` warnings with programmatic access [#619]
 - Add `ParseState::parse_line_with_limit` and `ParseState::parse_line_with_timeout`, which return an error instead of continuing once a line has taken more than the given number of tokens or time [#202]
+- Add `ParseState::is_equivalent_to`, which tells whether two states will parse further input identically regardless of how many lines each has consumed [#731]
 - Add `SyntaxSet::forget_contexts`, `SyntaxSet::forget_all_contexts` and `SyntaxSet::is_materialized`, so a long-running process can drop the unpacked contexts and compiled regexes of syntaxes it no longer uses
 - Pass every syntax test in `testdata/Packages`, bumped to v4206-2, on both regex engines: 414 failing columns and eight panics before. Fixes [#59] and [#631] [#705]
 - Fix the parser's `branch`/`fail` and cross-line replay, `extends` and prototypes, `pop: N` combined with `set`, `push`, `branch` or `embed`, the order of `clear_scopes`, `embed`/`escape`, and the `version: 1` behaviours [#705]
@@ -46,11 +55,37 @@
 - Expand three-digit theme colours (`#abc` is `#aabbcc`) [#723]
 - `fancy-regex` searches in seek mode [#714]
 - Add `ParseState::is_equivalent_to`, which tells whether two states will parse further input identically regardless of how many lines each has consumed [#731]
+- Keep the parser's per-line search cache, and the match regions in it, from one line to the next instead of allocating and freeing them on every line
 - Search for an `embed`'s `escape` once per match instead of once per token, so lines inside embedded code parse faster [#735]
+- A syntax unpacks each context when a parse first reaches it, so first colours come sooner; `SyntaxSet::materialize` unpacks the rest
+- A merge into a built set (`into_builder`, `add_from_folder`, `build`) unpacks, links and compresses again only the syntaxes it changes [#562]
+- Hold less memory per unpacked syntax: each distinct pattern string is compiled once and shared, and patterns, rules and context ids are smaller
+- Prefilter more patterns: on the part before a first lookaround, on what every match ends with, and on a widened reading of a pattern `regex-syntax` cannot parse; several literals are searched with SIMD, and a prefiltered search starts at its first literal
+- The prefilter folds case as Oniguruma does (`(?i)ss` matches `ß`), and a cloned `ParseState` keeps its search cache's line numbering
+- A pushed scope's style reads only the theme selectors filed under its first atom
+- A matched rule runs its own operation instead of a clone of it
+- Free-spacing patterns lose their comments and indentation at load [#481]
+- A pattern is compiled once to validate it, not once per place it appears
+- An isolated inline flag stops at the alternation, as Sublime Text reads it: `ab(?i)c|def` is `ab(?i:c)|(?i:def)`
+- A scope selector that is only an exclusion matches what it does not exclude, as Sublime Text does
+- A child's `first_line_match` reads the variables it inherits through `extends`
+- A pattern the engine cannot compile, reached by a search, is `ParsingError::RegexCompile` rather than a panic [#564]
+- A context whose packed bytes are damaged is `ParsingError::CorruptLazyContexts` wherever a parse first reaches it, not a panic
+- `HighlightLines` and `ClassedHTMLGenerator` apply the corrections a cross-line `fail` sends back in `ParseLineOutput::replayed`: they dropped them, and drew the lines after a revised one from the reading the parser had abandoned
+- Add `HighlightLines::highlight_line_final` and `HighlightLines::finish`, which hand back each line as a `FinalLine` only once no later line can change it ([#617])
+- Scope selectors read `>`, Sublime Text's child operator: `meta.block > keyword` is a `keyword` directly inside a `meta.block` ([#647])
+- A selector path that can match a stack more than one way scores the deepest way, as Sublime Text does: `source string` on `source.html source.js string` counts `source.js`
+- A selector is read from the left as Sublime Text reads it: reading stops at the first thing that is not an operator where one is expected, and a group cut short matches nothing — `(a) b` is `(a)`, and `(a` matches no stack
+- A pattern that spells surrogate code points, which no text holds, loads with fancy-regex too: an item made only of them becomes `\p{Cs}`, and a range reaching into them stops at their edge ([#607])
+- A hidden syntax is loaded without compiling its patterns alone, as a child of `extends` is: a base naming variables only the syntax extending it defines loads, its child colours, and it is not warned about ([#607])
+- Add `SyntaxSet::from_uncompressed_static`, which reads a dump in static memory without copying its packed contexts; `load_defaults_newlines` and `load_defaults_nonewlines` use it
+- Dumps are compressed and read with flate2's `zlib-rs` backend instead of `miniz_oxide`: a syntax opens about a third faster and the bundled dumps are 2% smaller
 
 ### Dependencies
 
-- Update `fancy-regex` to `0.20.0`, which compiles regexes faster
+- Update `fancy-regex` to `0.21`, which compiles regexes faster and parses faster
+- Update `yaml-rust2` to `0.13` ([#609])
+- `regex-onig` and `regex-fancy` enable `parsing`, which they cannot build without
 - Replace `bincode` with `serde-wincode`; dumps already on disk still load. Fixes [#606] and [#623] ([#694], [#705])
 - Require `plist` 1.10 ([#703], [#705])
 - Drop `fnv` [#705]

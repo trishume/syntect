@@ -1,4 +1,5 @@
 //! What a definition is supposed to produce, each case settled against Sublime Text.
+#![cfg(feature = "yaml-load")]
 
 mod sublime_text {
     use serde_json::Value;
@@ -1915,6 +1916,7 @@ contexts:
             r"//",                    // punctuation
             r"\bmatch\s+",            // a literal and then a class
             r"</script>",             // what ends an embed
+            r"\w+\s*::",              // what it ends with, when it starts with no literal
         ] {
             assert!(filtered(pattern), "no prefilter for {pattern}");
         }
@@ -1928,18 +1930,24 @@ contexts:
         }
 
         for pattern in [
-            r"(?=</script)",      // what ends an embed, as HTML writes it
-            r"(?=\bfn\b)(?<!\.)", // a lookbehind the parser cannot read
-            r"(?=struct\b)\h++",  // `\h` and a possessive, neither of which it reads
-            r"(?=[)]end)",        // a bracket inside a class, not the end of the group
+            r"(?=</script)",           // what ends an embed, as HTML writes it
+            r"(?=\bfn\b)(?<!\.)",      // a lookbehind the parser cannot read
+            r"(?=struct\b)\h++",       // `\h` and a possessive, neither of which it reads
+            r"(?=[)]end)",             // a bracket inside a class, not the end of the group
+            r"(?=[[)]]end)",           // and inside a class nested in one
+            r"(?:let|var)(?!\h)",      // the part in front of a lookaround
+            r"(?=(?:do|if)(?!\h))",    // and of the one at the front
+            r"\w+(?=\s*=\s*function)", // what a lookahead at the very end requires
+            r"0[xX]\h++(?!\.)",        // `\h` and a possessive, read the way it would match
         ] {
             assert!(filtered(pattern), "no prefilter for the head of {pattern}");
         }
 
         for pattern in [
-            r"(?!given)\w++", // negative: says what is *not* there, and rules nothing in
-            r"(?=\s*)x++",    // its head can match nothing
-            r"a(?=given)b++", // not at the front, so it is about some other position
+            r"(?!given)\w++",   // negative: says what is *not* there, and rules nothing in
+            r"(?=\s*)\w++",     // its head can match nothing, and the rest is no literal
+            r"\w(?=given)\w++", // not at the front, so it is about some other position
+            r"x|\w(?!z)",       // one branch has a literal, the other none
         ] {
             assert!(!filtered(pattern), "a prefilter was built for {pattern}");
         }
@@ -2016,8 +2024,10 @@ contexts:
             r"(?=\b(type|val|external|class|module|end)\b)|^\s*$", // OCaml
             r"(?={)|$\n?",                                         // Groovy
         ] {
+            // A blank line holds none of the first branch's literals, and the
+            // second branch matches it.
             assert!(
-                !Regex::new(pattern.to_string()).has_prefilter(),
+                Regex::new(pattern.to_string()).search("\n", 0, 1, None, true),
                 "the second branch of {pattern} was filtered on the first branch's literals"
             );
         }

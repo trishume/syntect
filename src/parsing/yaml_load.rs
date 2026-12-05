@@ -1,7 +1,8 @@
-use super::regex::{Regex, Region};
+use super::regex::Regex;
+use super::rewrite::{self, Parser, VariableCycle};
 use super::scope::*;
 use super::syntax_definition::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::ops::DerefMut;
 use std::path::Path;
@@ -37,6 +38,15 @@ pub enum ParseSyntaxError {
     /// Maybe use Sublime Text to figure it out.
     #[error("Type mismatch")]
     TypeMismatch,
+    /// A `{{variable}}` expands back to itself, directly or through other variables
+    #[error("Variable '{0}' expands to itself")]
+    VariableCycle(String),
+}
+
+impl From<VariableCycle> for ParseSyntaxError {
+    fn from(VariableCycle(name): VariableCycle) -> Self {
+        ParseSyntaxError::VariableCycle(name)
+    }
 }
 
 fn pop_count_from_yaml(count: i64) -> Result<usize, ParseSyntaxError> {
@@ -62,16 +72,18 @@ fn str_to_scopes(s: &str, repo: &mut ScopeRepository) -> Result<Vec<Scope>, Pars
 pub(crate) struct ParserState<'a> {
     pub(crate) scope_repo: &'a mut ScopeRepository,
     pub(crate) variables: HashMap<String, String>,
-    pub(crate) variable_regex: Regex,
     pub(crate) backref_regex: Regex,
     pub(crate) lines_include_newline: bool,
     pub(crate) version: u32,
     /// When true, `parse_regex` skips the `try_compile_regex` validation
     /// step. This is set for syntaxes that use `extends:`, because their
     /// regexes may reference variables from the parent that aren't available
-    /// yet at load time. The regexes will be re-validated by
-    /// `re_resolve_all_regexes` after `resolve_extends` merges variables.
+    /// yet at load time, and for hidden ones, which may be a base naming
+    /// variables only the syntax extending it defines (#607). The regexes will
+    /// be re-validated by `re_resolve_all_regexes` after `resolve_extends`.
     pub(crate) defer_regex_validation: bool,
+    /// The patterns this load has already compiled: see [`validate_once`].
+    pub(crate) validated: HashSet<String>,
 }
 
 // `__start` must not include prototypes from the actual syntax definition,
@@ -134,6 +146,7 @@ impl SyntaxDefinition {
             }
         }
         let has_extends = get_key(h, "extends", Some).is_ok();
+        let hidden = get_key(h, "hidden", |x| x.as_bool()).unwrap_or(false);
         let empty_contexts = Hash::new();
         let contexts_hash = match get_key(h, "contexts", |x| x.as_hash()) {
             Ok(hash) => hash,
@@ -150,11 +163,11 @@ impl SyntaxDefinition {
         let mut state = ParserState {
             scope_repo,
             variables,
-            variable_regex: Regex::new(r"\{\{([A-Za-z0-9_]+)\}\}".into()),
             backref_regex: Regex::new(r"\\\d".into()),
             lines_include_newline,
             version,
-            defer_regex_validation: has_extends,
+            defer_regex_validation: has_extends || hidden,
+            validated: HashSet::new(),
         };
 
         let mut contexts = SyntaxDefinition::parse_contexts(contexts_hash, &mut state)?;
@@ -196,16 +209,23 @@ impl SyntaxDefinition {
             file_extensions,
             // TODO maybe cache a compiled version of this Regex
             // Compiled here like every other regex, since the first-line
-            // lookup compiles it with `expect` (#564).
+            // lookup compiles it with `expect` (#564). A child of `extends`
+            // keeps it as written, like its patterns: it may name its parent's
+            // variables, which it does not have yet, and `re_resolve_all_regexes`
+            // makes it once they are merged.
             first_line_match: get_key(h, "first_line_match", |x| x.as_str())
                 .ok()
                 .map(|s| {
-                    let regex = Self::resolve_variables(s, &state);
-                    Self::try_compile_regex(&regex).map(|()| regex)
+                    if state.defer_regex_validation {
+                        return Ok(s.to_owned());
+                    }
+                    let regex = Self::resolve_variables(s, &state)?;
+                    Self::try_compile_regex(&regex)?;
+                    Ok::<_, ParseSyntaxError>(regex)
                 })
                 .transpose()?,
-            hidden: get_key(h, "hidden", |x| x.as_bool()).unwrap_or(false),
-
+            hidden,
+            lines_include_newline: state.lines_include_newline,
             variables: state.variables,
             contexts,
             extends,
@@ -415,7 +435,7 @@ impl SyntaxDefinition {
                 // rules in the definitions we ship do this: Java's
                 // `pop: 2 + push: annotation-parameters-body` and
                 // `pop: 1 + push: case-label-expression`, and Python's two
-                // `pop: 2 + push:` parameter lists. Upstream's #667.
+                // `pop: 2 + push:` parameter lists. #667's diagnosis.
                 MatchOperation::Push {
                     ctx_refs: SyntaxDefinition::parse_pushargs(s, state, contexts, namer)?,
                     pop_count,
@@ -502,10 +522,9 @@ impl SyntaxDefinition {
         };
 
         let escape_info = EscapeInfo {
-            escape_regex: Regex::new(escape_regex_str),
+            escape_regex: Regex::with_written(escape_regex_str, Some(escape_raw.into())),
             has_captures: escape_has_captures,
             escape_captures,
-            raw_escape_regex_str: Some(escape_raw.to_owned()),
         };
 
         // Build the wrapper context for embed_scope (meta_content_scope)
@@ -552,7 +571,7 @@ impl SyntaxDefinition {
 
         Ok(MatchOperation::Embed {
             contexts: embed_contexts,
-            escape: escape_info,
+            escape: Box::new(escape_info),
             pop_count,
         })
     }
@@ -567,7 +586,9 @@ impl SyntaxDefinition {
         if y.as_vec().is_some_and(|v| {
             !v.is_empty()
                 && (v[0].as_str().is_some()
-                    || (v[0].as_vec().is_some() && v[0].as_vec().unwrap()[0].as_hash().is_some()))
+                    || v[0].as_vec().is_some_and(|inner| {
+                        inner.first().is_some_and(|item| item.as_hash().is_some())
+                    }))
         }) {
             // this works because Result implements FromIterator to handle the errors
             y.as_vec()
@@ -581,54 +602,22 @@ impl SyntaxDefinition {
         }
     }
 
-    fn parse_regex(raw_regex: &str, state: &ParserState<'_>) -> Result<String, ParseSyntaxError> {
-        let regex = Self::resolve_variables(raw_regex, state);
-        let regex = replace_posix_char_classes(regex);
-        let regex = if state.lines_include_newline {
-            regex_for_newlines(regex)
-        } else {
-            // If the passed in strings don't include newlines (unlike Sublime) we can't match on
-            // them using the original regex. So this tries to rewrite the regex in a way that
-            // allows matching against lines without newlines (essentially replacing `\n` with `$`).
-            regex_for_no_newlines(regex)
-        };
+    fn parse_regex(
+        raw_regex: &str,
+        state: &mut ParserState<'_>,
+    ) -> Result<String, ParseSyntaxError> {
+        let regex = rewrite::resolve(raw_regex, &state.variables, state.lines_include_newline)?;
         if !state.defer_regex_validation {
-            Self::try_compile_regex(&regex)?;
+            validate_once(&regex, &mut state.validated)?;
         }
         Ok(regex)
     }
 
-    fn resolve_variables(raw_regex: &str, state: &ParserState<'_>) -> String {
-        let mut result = String::new();
-        let mut index = 0;
-        let mut region = Region::new();
-        while state.variable_regex.search(
-            raw_regex,
-            index,
-            raw_regex.len(),
-            Some(&mut region),
-            true,
-        ) {
-            let (begin, end) = region.pos(0).unwrap();
-
-            result.push_str(&raw_regex[index..begin]);
-
-            let var_pos = region.pos(1).unwrap();
-            let var_name = &raw_regex[var_pos.0..var_pos.1];
-            let var_raw = state
-                .variables
-                .get(var_name)
-                .map(String::as_ref)
-                .unwrap_or("");
-            let var_resolved = Self::resolve_variables(var_raw, state);
-            result.push_str(&var_resolved);
-
-            index = end;
-        }
-        if index < raw_regex.len() {
-            result.push_str(&raw_regex[index..]);
-        }
-        result
+    fn resolve_variables(
+        raw_regex: &str,
+        state: &ParserState<'_>,
+    ) -> Result<String, ParseSyntaxError> {
+        Ok(rewrite::Expanded::new(&state.variables).expand_variables(raw_regex)?)
     }
 
     fn try_compile_regex(regex_str: &str) -> Result<(), ParseSyntaxError> {
@@ -742,66 +731,35 @@ impl SyntaxDefinition {
 }
 
 /// Re-resolve a raw regex string with the given variables and newline mode.
-/// Applies the full pipeline: resolve_variables → replace_posix → newlines → try_compile.
+/// Applies the full pipeline: resolve_variables → replace_posix → tidy → newlines → try_compile.
 pub(crate) fn re_resolve_regex(
     raw: &str,
-    variables: &HashMap<String, String>,
+    variables: &mut rewrite::Expanded<&HashMap<String, String>>,
     lines_include_newline: bool,
+    validated: &mut HashSet<String>,
 ) -> Result<String, ParseSyntaxError> {
-    let variable_regex = Regex::new(r"\{\{([A-Za-z0-9_]+)\}\}".into());
-    let state = ReResolveState {
-        variables,
-        variable_regex: &variable_regex,
-    };
-    let regex = re_resolve_variables(raw, &state);
-    let regex = replace_posix_char_classes(regex);
-    let regex = if lines_include_newline {
-        regex_for_newlines(regex)
-    } else {
-        regex_for_no_newlines(regex)
-    };
-    SyntaxDefinition::try_compile_regex(&regex)?;
+    let regex = variables.resolve(raw, lines_include_newline)?;
+    validate_once(&regex, validated)?;
     Ok(regex)
 }
 
-struct ReResolveState<'a> {
-    variables: &'a HashMap<String, String>,
-    variable_regex: &'a Regex,
-}
-
-fn re_resolve_variables(raw_regex: &str, state: &ReResolveState<'_>) -> String {
-    let mut result = String::new();
-    let mut index = 0;
-    let mut region = Region::new();
-    while state
-        .variable_regex
-        .search(raw_regex, index, raw_regex.len(), Some(&mut region), true)
-    {
-        let (begin, end) = region.pos(0).unwrap();
-        result.push_str(&raw_regex[index..begin]);
-
-        let var_pos = region.pos(1).unwrap();
-        let var_name = &raw_regex[var_pos.0..var_pos.1];
-        let var_raw = state
-            .variables
-            .get(var_name)
-            .map(String::as_ref)
-            .unwrap_or("");
-        let var_resolved = re_resolve_variables(var_raw, state);
-        result.push_str(&var_resolved);
-
-        index = end;
+/// Compiles a pattern to see that it can be, unless `validated` says it already
+/// has been. A definition repeats its patterns through its variables, and every
+/// child of an `extends` re-resolves all it inherited, so one string is asked
+/// many times; compiling is most of what loading a definition costs, and what
+/// it finds out is thrown away.
+fn validate_once(regex: &str, validated: &mut HashSet<String>) -> Result<(), ParseSyntaxError> {
+    if !validated.contains(regex) {
+        SyntaxDefinition::try_compile_regex(regex)?;
+        validated.insert(regex.to_owned());
     }
-    if index < raw_regex.len() {
-        result.push_str(&raw_regex[index..]);
-    }
-    result
+    Ok(())
 }
 
 /// Drop the captures naming a group that does not consume.
 ///
 /// A scope on a group inside a lookaround is never applied, so it is not worth
-/// carrying; that is upstream's reason for narrowing a `captures:` mapping to
+/// carrying; that was the reason for narrowing a `captures:` mapping to
 /// the consuming groups, and this does the same thing at the one moment it can
 /// be right about — after `resolve_extends` has merged the parent's variables
 /// and `re_resolve_all_regexes` has rebuilt every regex from them. See
@@ -827,26 +785,41 @@ pub(crate) fn filter_captures_to_consuming_groups(syntax: &mut SyntaxDefinition)
     }
 }
 
-/// Re-resolve all regexes in a SyntaxDefinition that have a stored raw_regex_str.
-/// This is used after merging variables during extends resolution.
+/// Re-resolve all regexes in a SyntaxDefinition that have a stored raw_regex_str,
+/// and its `first_line_match`. This is used after merging variables during
+/// extends resolution.
 pub(crate) fn re_resolve_all_regexes(
     syntax: &mut SyntaxDefinition,
-    lines_include_newline: bool,
+    validated: &mut HashSet<String>,
 ) -> Result<(), ParseSyntaxError> {
+    let lines_include_newline = syntax.lines_include_newline;
+    // Kept as written at load, for want of the parent's variables. Without
+    // them TypeScript's `^\#! .* {{shebang_language}}` was `^\#! .*`, and
+    // claimed every shebang line there is.
+    let mut variables = rewrite::Expanded::new(&syntax.variables);
+    if let Some(raw) = syntax.first_line_match.take() {
+        let regex = variables.expand_variables(&raw)?;
+        validate_once(&regex, validated)?;
+        syntax.first_line_match = Some(regex);
+    }
     for context in syntax.contexts.values_mut() {
         for pattern in &mut context.patterns {
             if let Pattern::Match(ref mut match_pat) = pattern {
-                if let Some(ref raw) = match_pat.raw_regex_str {
+                if let Some(raw) = match_pat.regex.as_written().map(Box::<str>::from) {
                     let new_regex_str =
-                        re_resolve_regex(raw, &syntax.variables, lines_include_newline)?;
-                    match_pat.regex = Regex::new(new_regex_str);
+                        re_resolve_regex(&raw, &mut variables, lines_include_newline, validated)?;
+                    match_pat.regex = Regex::with_written(new_regex_str, Some(raw));
                 }
                 // Also re-resolve the escape regex for embed operations
                 if let MatchOperation::Embed { ref mut escape, .. } = match_pat.operation {
-                    if let Some(ref raw) = escape.raw_escape_regex_str {
-                        let new_regex_str =
-                            re_resolve_regex(raw, &syntax.variables, lines_include_newline)?;
-                        escape.escape_regex = Regex::new(new_regex_str);
+                    if let Some(raw) = escape.escape_regex.as_written().map(Box::<str>::from) {
+                        let new_regex_str = re_resolve_regex(
+                            &raw,
+                            &mut variables,
+                            lines_include_newline,
+                            validated,
+                        )?;
+                        escape.escape_regex = Regex::with_written(new_regex_str, Some(raw));
                     }
                 }
             }
@@ -877,145 +850,6 @@ impl ContextNamer {
 
         self.anonymous_index = Some(self.anonymous_index.map(|i| i + 1).unwrap_or(0));
         name
-    }
-}
-
-/// In fancy-regex, POSIX character classes only match ASCII characters.
-///
-/// Sublime's syntaxes expect them to match Unicode characters as well, so transform them to
-/// corresponding Unicode character classes.
-fn replace_posix_char_classes(regex: String) -> String {
-    regex
-        .replace("[:alpha:]", r"\p{L}")
-        .replace("[:alnum:]", r"\p{L}\p{N}")
-        .replace("[:lower:]", r"\p{Ll}")
-        .replace("[:upper:]", r"\p{Lu}")
-        .replace("[:digit:]", r"\p{Nd}")
-}
-
-/// Some of the regexes include `$` and expect it to match end of line,
-/// e.g. *before* the `\n` in `test\n`.
-///
-/// In fancy-regex, `$` means end of text by default, so that would
-/// match *after* `\n`. Using `(?m:$)` instead means it matches end of line.
-///
-/// Note that we don't want to add a `(?m)` in the beginning to change the
-/// whole regex because that would also change the meaning of `^`. In
-/// fancy-regex, that also matches at the end of e.g. `test\n` which is
-/// different from onig. It would also change `.` to match more.
-fn regex_for_newlines(regex: String) -> String {
-    if !regex.contains('$') {
-        return regex;
-    }
-
-    let rewriter = RegexRewriterForNewlines {
-        parser: Parser::new(regex.as_bytes()),
-    };
-    rewriter.rewrite()
-}
-
-struct RegexRewriterForNewlines<'a> {
-    parser: Parser<'a>,
-}
-
-impl RegexRewriterForNewlines<'_> {
-    fn rewrite(mut self) -> String {
-        let mut result = Vec::new();
-
-        while let Some(c) = self.parser.peek() {
-            match c {
-                b'$' => {
-                    self.parser.next();
-                    result.extend_from_slice(br"(?m:$)");
-                }
-                b'\\' => {
-                    self.parser.next();
-                    result.push(c);
-                    if let Some(c2) = self.parser.peek() {
-                        self.parser.next();
-                        result.push(c2);
-                    }
-                }
-                b'[' => {
-                    let (mut content, _) = self.parser.parse_character_class();
-                    result.append(&mut content);
-                }
-                _ => {
-                    self.parser.next();
-                    result.push(c);
-                }
-            }
-        }
-        String::from_utf8(result).unwrap()
-    }
-}
-
-/// Rewrite a regex that matches `\n` to one that matches `$` (end of line) instead.
-/// That allows the regex to be used to match lines that don't include a trailing newline character.
-///
-/// The reason we're doing this is because the regexes in the syntax definitions assume that the
-/// lines that are being matched on include a trailing newline.
-///
-/// Note that the rewrite is just an approximation and there's a couple of cases it can not handle,
-/// due to `$` being an anchor whereas `\n` matches a character.
-fn regex_for_no_newlines(regex: String) -> String {
-    if !regex.contains(r"\n") {
-        return regex;
-    }
-
-    // A special fix to rewrite a pattern from the `Rd` syntax that the RegexRewriter can not
-    // handle properly.
-    let regex = regex.replace("(?:\\n)?", "(?:$|)");
-
-    let rewriter = RegexRewriterForNoNewlines {
-        parser: Parser::new(regex.as_bytes()),
-    };
-    rewriter.rewrite()
-}
-
-struct RegexRewriterForNoNewlines<'a> {
-    parser: Parser<'a>,
-}
-
-impl RegexRewriterForNoNewlines<'_> {
-    fn rewrite(mut self) -> String {
-        let mut result = Vec::new();
-        while let Some(c) = self.parser.peek() {
-            match c {
-                b'\\' => {
-                    self.parser.next();
-                    if let Some(c2) = self.parser.peek() {
-                        self.parser.next();
-                        // Replacing `\n` with `$` in `\n?` or `\n+` would make parsing later fail
-                        // with "target of repeat operator is invalid"
-                        let c3 = self.parser.peek();
-                        if c2 == b'n' && c3 != Some(b'?') && c3 != Some(b'+') && c3 != Some(b'*') {
-                            result.extend_from_slice(b"$");
-                        } else {
-                            result.push(c);
-                            result.push(c2);
-                        }
-                    } else {
-                        result.push(c);
-                    }
-                }
-                b'[' => {
-                    let (mut content, matches_newline) = self.parser.parse_character_class();
-                    if matches_newline && self.parser.peek() != Some(b'?') {
-                        result.extend_from_slice(b"(?:");
-                        result.append(&mut content);
-                        result.extend_from_slice(br"|$)");
-                    } else {
-                        result.append(&mut content);
-                    }
-                }
-                _ => {
-                    self.parser.next();
-                    result.push(c);
-                }
-            }
-        }
-        String::from_utf8(result).unwrap()
     }
 }
 
@@ -1114,85 +948,114 @@ impl ConsumingCaptureIndexParser<'_> {
     }
 }
 
-struct Parser<'a> {
-    bytes: &'a [u8],
-    index: usize,
-}
-
-impl Parser<'_> {
-    fn new(bytes: &[u8]) -> Parser<'_> {
-        Parser { bytes, index: 0 }
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.index).copied()
-    }
-
-    fn next(&mut self) {
-        self.index += 1;
-    }
-
-    fn parse_character_class(&mut self) -> (Vec<u8>, bool) {
-        let mut content = Vec::new();
-        let mut negated = false;
-        let mut nesting = 0;
-        let mut matches_newline = false;
-
-        self.next();
-        content.push(b'[');
-        if let Some(b'^') = self.peek() {
-            self.next();
-            content.push(b'^');
-            negated = true;
-        }
-
-        // An unescaped `]` is allowed after `[` or `[^` and doesn't mean the end of the class.
-        if let Some(b']') = self.peek() {
-            self.next();
-            content.push(b']');
-        }
-
-        while let Some(c) = self.peek() {
-            match c {
-                b'\\' => {
-                    self.next();
-                    content.push(c);
-                    if let Some(c2) = self.peek() {
-                        self.next();
-                        if c2 == b'n' && !negated && nesting == 0 {
-                            matches_newline = true;
-                        }
-                        content.push(c2);
-                    }
-                }
-                b'[' => {
-                    self.next();
-                    content.push(b'[');
-                    nesting += 1;
-                }
-                b']' => {
-                    self.next();
-                    content.push(b']');
-                    if nesting == 0 {
-                        break;
-                    }
-                    nesting -= 1;
-                }
-                _ => {
-                    self.next();
-                    content.push(c);
-                }
-            }
-        }
-
-        (content, matches_newline)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parsing::rewrite::*;
     use crate::parsing::Scope;
+
+    #[test]
+    fn an_isolated_flag_stops_at_the_alternation_as_sublime_reads_it() {
+        assert_eq!(tidy_regex("ab(?i)c|def".into()), "ab(?i:c)|(?i:def)");
+        assert_eq!(tidy_regex("(?:x(?i)y|z)".into()), "(?:x(?i:y)|(?i:z))");
+        // Every flag met so far reaches the alternatives after it, in order.
+        assert_eq!(
+            tidy_regex("a(?i)b|c(?-i)d|e".into()),
+            "a(?i:b)|(?i:c(?-i:d))|(?i:(?-i:e))"
+        );
+        for (pattern, text, matches) in [
+            ("ab(?i)c|def", "def", true),
+            ("ab(?i)c|def", "abC", true),
+            ("ab(?i)c|def", "DEF", true),
+            ("ab(?i)c|def", "aBc", false),
+            ("(?:x(?i)y|z)", "z", true),
+        ] {
+            let regex = Regex::new(tidy_regex(pattern.into()));
+            assert_eq!(
+                regex.search(text, 0, text.len(), None, true),
+                matches,
+                "{pattern} on {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_isolated_flag_that_reads_the_same_either_way_is_left_alone() {
+        for pattern in [
+            // Nothing before the flag in its alternative.
+            "(?i)abc|def",
+            "abc|(?i)def|ghi",
+            // No alternation after it.
+            "ab(?i)c",
+            "(?:ab(?i)c)|def",
+            // A backreference: Sublime runs those on Oniguruma, which reads it that way.
+            "(q)\\1(?i)c|ghi",
+            "(q)?(?(1)a(?i)b|c)|d",
+            // Not a flag: a class, an escape, a comment.
+            "a[(?i)]b|c",
+            "a\\(?i\\)b|c",
+            "a(?#(?i)b|c",
+            // Not a pattern at all: a stray `)` is the engine's to refuse.
+            "a)b(?i)c|d",
+        ] {
+            assert_eq!(tidy_regex(pattern.into()), pattern);
+        }
+    }
+
+    #[test]
+    fn a_pattern_is_compiled_once_and_a_bad_one_is_refused_every_time() {
+        let mut validated = HashSet::new();
+        assert!(validate_once("ab+", &mut validated).is_ok());
+        assert!(validated.contains("ab+"));
+        assert!(validate_once("ab+", &mut validated).is_ok());
+        for _ in 0..2 {
+            assert!(validate_once("a(b", &mut validated).is_err());
+        }
+        assert_eq!(validated.len(), 1);
+    }
+
+    #[test]
+    fn what_free_spacing_mode_only_decorates_is_one_space() {
+        for (pattern, tidy) in [
+            ("(?x)  a   # one | (\n  # two\n  b", "(?x) a b"),
+            // A class, an escaped space and a `(?#…)` are left as written.
+            ("(?x) [ #]  a\\ b (?#  c  )", "(?x) [ #] a\\ b (?#  c  )"),
+            // `\1 0` is not `\10`.
+            ("(?x)(a) \\1 0", "(?x)(a) \\1 0"),
+            // Only where `x` is on, and only for as long as it is.
+            ("a  # b", "a  # b"),
+            ("(?x: a  b ) c  d", "(?x: a b ) c  d"),
+            ("(?x) a  (?-x) b  c", "(?x) a (?-x) b  c"),
+            ("(?x) a (?-x: b  c ) d  e", "(?x) a (?-x: b  c ) d e"),
+        ] {
+            assert_eq!(tidy_regex(pattern.into()), tidy, "{pattern:?}");
+        }
+    }
+
+    #[test]
+    fn a_tidied_pattern_matches_what_it_matched() {
+        let pattern =
+            "(?x)\n  (?: foo  # the first\n    | bar\\ baz  # with its space\n  ) [ ]+ \\d{2}";
+        let tidy = tidy_regex(pattern.into());
+        assert!(tidy.len() < pattern.len());
+        for text in ["foo  12", "bar baz 34", "barbaz 34", "foo12", "qux 12"] {
+            let before = Regex::new(pattern.into()).search(text, 0, text.len(), None, true);
+            let after = Regex::new(tidy.clone()).search(text, 0, text.len(), None, true);
+            assert_eq!(before, after, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn an_isolated_flag_is_found_past_extended_mode_comments() {
+        // In `x` mode a `#` runs to the end of the line, `|` and `(` included.
+        let pattern = "(?x)\n  # a | b ( c\n  ab (?i) c\n| def";
+        assert_eq!(
+            tidy_regex(pattern.into()),
+            "(?x: ab (?i: c ))|(?x:(?i: def))"
+        );
+        // Outside `x` mode the same `#` is a character, and so is the `|` after it.
+        assert_eq!(tidy_regex("a#(?i)b|c".into()), "a#(?i:b)|(?i:c)");
+    }
 
     #[test]
     fn can_parse() {
@@ -1646,6 +1509,10 @@ mod tests {
         assert_eq!(&rewrite(r"[^\n]"), r"[^\n]");
         assert_eq!(&rewrite(r"[^]\n]"), r"[^]\n]");
         assert_eq!(&rewrite(r"[\n]?"), r"[\n]?");
+        assert_eq!(&rewrite(r"[\t\n ]*"), r"[\t\n ]*");
+        assert_eq!(&rewrite(r"[\t\n ]+"), r"[\t\n ]+");
+        assert_eq!(&rewrite(r"[\t\n ]{2}"), r"[\t\n ]{2}");
+        assert_eq!(&rewrite(r"a\n{2}"), r"a\n{2}");
         // Removing the `\n` might result in an empty character class, so we should leave it.
         assert_eq!(&rewrite(r"[\n]"), r"(?:[\n]|$)");
         assert_eq!(&rewrite(r"[]\n]"), r"(?:[]\n]|$)");
@@ -1860,9 +1727,123 @@ mod tests {
         let main = &defn.contexts["main"];
         match &main.patterns[0] {
             Pattern::Match(mp) => {
-                assert_eq!(mp.raw_regex_str.as_deref(), Some("{{ident}}"));
+                assert_eq!(mp.regex().as_written(), Some("{{ident}}"));
+                assert_eq!(mp.regex().regex_str(), "[a-z]+");
             }
             _ => panic!("Expected Match pattern"),
         }
+    }
+
+    #[test]
+    fn empty_inner_push_or_set_list_is_an_error() {
+        for key in ["push", "set"] {
+            let err = SyntaxDefinition::load_from_str(
+                &format!(
+                    r#"
+                    name: Empty
+                    scope: source.empty
+                    contexts:
+                      main:
+                        - match: 'a'
+                          {key}:
+                            - []
+                    "#
+                ),
+                false,
+                None,
+            );
+            assert!(
+                matches!(err, Err(ParseSyntaxError::TypeMismatch)),
+                "{key} of an empty list panicked or loaded: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn variable_that_expands_to_itself_is_an_error() {
+        let err = SyntaxDefinition::load_from_str(
+            r#"
+            name: Cycle
+            scope: source.cycle
+            variables:
+              loop: '{{loop}}'
+            contexts:
+              main:
+                - match: '{{loop}}'
+            "#,
+            false,
+            None,
+        )
+        .expect_err("a variable that names itself must not load");
+        assert!(
+            err.to_string().contains("loop"),
+            "error should name the variable, got {err}"
+        );
+    }
+
+    #[test]
+    fn variables_that_expand_through_each_other_are_an_error() {
+        let err = SyntaxDefinition::load_from_str(
+            r#"
+            name: Cycle
+            scope: source.cycle
+            variables:
+              a: '{{b}}'
+              b: '{{a}}'
+            contexts:
+              main:
+                - match: '{{a}}'
+            "#,
+            false,
+            None,
+        )
+        .expect_err("variables that name each other must not load");
+        assert!(
+            err.to_string().contains("expands to itself"),
+            "expected a cycle error, got {err}"
+        );
+    }
+
+    #[test]
+    fn extends_cyclic_variable_does_not_hang() {
+        let base = SyntaxDefinition::load_from_str(
+            r#"
+            name: Base
+            scope: source.base
+            variables:
+              loop: '{{loop}}'
+            contexts:
+              main: []
+            "#,
+            true,
+            None,
+        )
+        .unwrap();
+        let child = SyntaxDefinition::load_from_str(
+            r#"
+            name: Child
+            scope: source.child
+            extends: Base.sublime-syntax
+            contexts:
+              main:
+                - match: '{{loop}}'
+            "#,
+            true,
+            None,
+        )
+        .unwrap();
+        let mut builder = crate::parsing::SyntaxSetBuilder::new();
+        builder.add(base);
+        builder.add(child);
+        let ss = builder.build();
+        let child = ss.find_syntax_by_name("Child").unwrap();
+        assert!(child.hidden);
+        assert!(
+            ss.warnings()
+                .iter()
+                .any(|warning| warning.contains("expands to itself")),
+            "warnings: {:?}",
+            ss.warnings()
+        );
     }
 }

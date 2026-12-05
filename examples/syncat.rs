@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use std::io::BufRead;
 use std::path::Path;
 use syntect::dumps::{dump_to_file, from_dump_file};
-use syntect::easy::HighlightFile;
+use syntect::easy::{FinalLine, HighlightFile};
 use syntect::highlighting::{Style, Theme, ThemeSet};
 use syntect::parsing::SyntaxSet;
 use syntect::util::as_24_bit_terminal_escaped;
@@ -117,25 +117,31 @@ fn main() {
             // doesn't return strings with a `\n`, and including the `\n` gets us more robust highlighting.
             // See the documentation for `SyntaxSetBuilder::add_from_folder`.
             // It also allows re-using the line buffer, which should be a tiny bit faster.
+            // A line is printed once no later line can change how it reads, which
+            // for a syntax with `branch_point`s can be a few lines later.
+            let print_final = |lines: Vec<FinalLine>| {
+                for final_line in lines {
+                    let regions: Vec<(Style, &str)> = final_line.regions();
+                    print!("{}", as_24_bit_terminal_escaped(&regions[..], true));
+                    if no_newlines {
+                        println!();
+                    }
+                }
+            };
             let mut line = String::new();
             while highlighter.reader.read_line(&mut line).unwrap() > 0 {
                 if no_newlines && line.ends_with('\n') {
                     let _ = line.pop();
                 }
-
-                {
-                    let regions: Vec<(Style, &str)> = highlighter
+                print_final(
+                    highlighter
                         .highlight_lines
-                        .highlight_line(&line, &ss)
-                        .unwrap();
-                    print!("{}", as_24_bit_terminal_escaped(&regions[..], true));
-                }
+                        .highlight_line_final(&line, &ss)
+                        .unwrap(),
+                );
                 line.clear();
-
-                if no_newlines {
-                    println!();
-                }
             }
+            print_final(highlighter.highlight_lines.finish());
 
             // Clear the formatting
             println!("\x1b[0m");

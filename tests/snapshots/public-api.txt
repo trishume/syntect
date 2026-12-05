@@ -28,6 +28,25 @@ pub fn syntect::dumps::from_reader<T: serde_core::de::DeserializeOwned, R: std::
 pub fn syntect::dumps::from_uncompressed_data<T: serde_core::de::DeserializeOwned>(v: &[u8]) -> core::result::Result<T, syntect::dumps::DumpError>
 pub fn syntect::dumps::from_uncompressed_dump_file<T: serde_core::de::DeserializeOwned, P: core::convert::AsRef<std::path::Path>>(path: P) -> core::result::Result<T, syntect::dumps::DumpError>
 pub mod syntect::easy
+pub struct syntect::easy::FinalLine
+pub syntect::easy::FinalLine::ranges: alloc::vec::Vec<(syntect::highlighting::Style, core::ops::range::Range<usize>)>
+pub syntect::easy::FinalLine::text: alloc::string::String
+impl syntect::easy::FinalLine
+pub fn syntect::easy::FinalLine::regions(&self) -> alloc::vec::Vec<(syntect::highlighting::Style, &str)>
+impl core::clone::Clone for syntect::easy::FinalLine
+pub fn syntect::easy::FinalLine::clone(&self) -> syntect::easy::FinalLine
+impl core::cmp::Eq for syntect::easy::FinalLine
+impl core::cmp::PartialEq for syntect::easy::FinalLine
+pub fn syntect::easy::FinalLine::eq(&self, other: &syntect::easy::FinalLine) -> bool
+impl core::fmt::Debug for syntect::easy::FinalLine
+pub fn syntect::easy::FinalLine::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for syntect::easy::FinalLine
+impl core::marker::Freeze for syntect::easy::FinalLine
+impl core::marker::Send for syntect::easy::FinalLine
+impl core::marker::Sync for syntect::easy::FinalLine
+impl core::marker::Unpin for syntect::easy::FinalLine
+impl core::panic::unwind_safe::RefUnwindSafe for syntect::easy::FinalLine
+impl core::panic::unwind_safe::UnwindSafe for syntect::easy::FinalLine
 pub struct syntect::easy::HighlightFile<'a>
 pub syntect::easy::HighlightFile::highlight_lines: syntect::easy::HighlightLines<'a>
 pub syntect::easy::HighlightFile::reader: std::io::buffered::bufreader::BufReader<std::fs::File>
@@ -41,9 +60,11 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for syntect::easy::HighlightFil
 impl<'a> core::panic::unwind_safe::UnwindSafe for syntect::easy::HighlightFile<'a>
 pub struct syntect::easy::HighlightLines<'a>
 impl<'a> syntect::easy::HighlightLines<'a>
+pub fn syntect::easy::HighlightLines<'a>::finish(&mut self) -> alloc::vec::Vec<syntect::easy::FinalLine>
 pub fn syntect::easy::HighlightLines<'a>::from_state(theme: &'a syntect::highlighting::Theme, highlight_state: syntect::highlighting::HighlightState, parse_state: syntect::parsing::ParseState) -> syntect::easy::HighlightLines<'a>
 pub fn syntect::easy::HighlightLines<'a>::highlight<'b>(&mut self, line: &'b str, syntax_set: &syntect::parsing::SyntaxSet) -> alloc::vec::Vec<(syntect::highlighting::Style, &'b str)>
 pub fn syntect::easy::HighlightLines<'a>::highlight_line<'b>(&mut self, line: &'b str, syntax_set: &syntect::parsing::SyntaxSet) -> core::result::Result<alloc::vec::Vec<(syntect::highlighting::Style, &'b str)>, syntect::Error>
+pub fn syntect::easy::HighlightLines<'a>::highlight_line_final(&mut self, line: &str, syntax_set: &syntect::parsing::SyntaxSet) -> core::result::Result<alloc::vec::Vec<syntect::easy::FinalLine>, syntect::Error>
 pub fn syntect::easy::HighlightLines<'a>::new(syntax: &syntect::parsing::SyntaxReference, theme: &'a syntect::highlighting::Theme) -> syntect::easy::HighlightLines<'a>
 pub fn syntect::easy::HighlightLines<'a>::state(self) -> (syntect::highlighting::HighlightState, syntect::parsing::ParseState)
 impl<'a> core::marker::Freeze for syntect::easy::HighlightLines<'a>
@@ -312,6 +333,7 @@ pub fn syntect::highlighting::Highlighter<'a>::get_default(&self) -> syntect::hi
 pub fn syntect::highlighting::Highlighter<'a>::new(theme: &'a syntect::highlighting::Theme) -> syntect::highlighting::Highlighter<'a>
 pub fn syntect::highlighting::Highlighter<'a>::style_for_stack(&self, stack: &[syntect::parsing::Scope]) -> syntect::highlighting::Style
 pub fn syntect::highlighting::Highlighter<'a>::style_mod_for_stack(&self, path: &[syntect::parsing::Scope]) -> syntect::highlighting::StyleModifier
+pub fn syntect::highlighting::Highlighter<'a>::theme(&self) -> &'a syntect::highlighting::Theme
 impl<'a> core::fmt::Debug for syntect::highlighting::Highlighter<'a>
 pub fn syntect::highlighting::Highlighter<'a>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a> core::marker::Freeze for syntect::highlighting::Highlighter<'a>
@@ -523,6 +545,8 @@ pub fn syntect::highlighting::ThemeSet::load_from_reader<R: std::io::BufRead + s
 pub fn syntect::highlighting::ThemeSet::new() -> syntect::highlighting::ThemeSet
 impl syntect::highlighting::ThemeSet
 pub fn syntect::highlighting::ThemeSet::load_defaults() -> syntect::highlighting::ThemeSet
+impl core::clone::Clone for syntect::highlighting::ThemeSet
+pub fn syntect::highlighting::ThemeSet::clone(&self) -> syntect::highlighting::ThemeSet
 impl core::default::Default for syntect::highlighting::ThemeSet
 pub fn syntect::highlighting::ThemeSet::default() -> syntect::highlighting::ThemeSet
 impl core::fmt::Debug for syntect::highlighting::ThemeSet
@@ -641,7 +665,7 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for syntect::html::ClassedHTMLG
 impl<'a> core::panic::unwind_safe::UnwindSafe for syntect::html::ClassedHTMLGenerator<'a>
 pub fn syntect::html::append_highlighted_html_for_styled_line(v: &[(syntect::highlighting::Style, &str)], bg: syntect::html::IncludeBackground, s: &mut alloc::string::String) -> core::result::Result<(), syntect::Error>
 pub fn syntect::html::css_for_theme(theme: &syntect::highlighting::Theme) -> alloc::string::String
-pub fn syntect::html::css_for_theme_with_class_style(theme: &syntect::highlighting::Theme, style: syntect::html::ClassStyle) -> core::result::Result<alloc::string::String, syntect::Error>
+pub fn syntect::html::css_for_theme_with_class_style(theme: &syntect::highlighting::Theme, style: syntect::html::ClassStyle) -> alloc::string::String
 pub fn syntect::html::highlighted_html_for_file<P: core::convert::AsRef<std::path::Path>>(path: P, ss: &syntect::parsing::SyntaxSet, theme: &syntect::highlighting::Theme) -> core::result::Result<alloc::string::String, syntect::Error>
 pub fn syntect::html::highlighted_html_for_string(s: &str, ss: &syntect::parsing::SyntaxSet, syntax: &syntect::parsing::SyntaxReference, theme: &syntect::highlighting::Theme) -> core::result::Result<alloc::string::String, syntect::Error>
 pub fn syntect::html::line_tokens_to_classed_spans(line: &str, ops: &[(usize, syntect::parsing::ScopeStackOp)], style: syntect::html::ClassStyle, stack: &mut syntect::parsing::ScopeStack) -> core::result::Result<(alloc::string::String, isize), syntect::Error>
@@ -691,7 +715,7 @@ pub syntect::parsing::syntax_definition::MatchOperation::Branch::name: alloc::st
 pub syntect::parsing::syntax_definition::MatchOperation::Branch::pop_count: usize
 pub syntect::parsing::syntax_definition::MatchOperation::Embed
 pub syntect::parsing::syntax_definition::MatchOperation::Embed::contexts: alloc::vec::Vec<syntect::parsing::syntax_definition::ContextReference>
-pub syntect::parsing::syntax_definition::MatchOperation::Embed::escape: syntect::parsing::syntax_definition::EscapeInfo
+pub syntect::parsing::syntax_definition::MatchOperation::Embed::escape: alloc::boxed::Box<syntect::parsing::syntax_definition::EscapeInfo>
 pub syntect::parsing::syntax_definition::MatchOperation::Embed::pop_count: usize
 pub syntect::parsing::syntax_definition::MatchOperation::Fail(alloc::string::String)
 pub syntect::parsing::syntax_definition::MatchOperation::None
@@ -714,7 +738,7 @@ impl serde_core::ser::Serialize for syntect::parsing::syntax_definition::MatchOp
 pub fn syntect::parsing::syntax_definition::MatchOperation::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::syntax_definition::MatchOperation
 pub fn syntect::parsing::syntax_definition::MatchOperation::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl !core::marker::Freeze for syntect::parsing::syntax_definition::MatchOperation
+impl core::marker::Freeze for syntect::parsing::syntax_definition::MatchOperation
 impl core::marker::Send for syntect::parsing::syntax_definition::MatchOperation
 impl core::marker::Sync for syntect::parsing::syntax_definition::MatchOperation
 impl core::marker::Unpin for syntect::parsing::syntax_definition::MatchOperation
@@ -736,7 +760,7 @@ impl serde_core::ser::Serialize for syntect::parsing::syntax_definition::Pattern
 pub fn syntect::parsing::syntax_definition::Pattern::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::syntax_definition::Pattern
 pub fn syntect::parsing::syntax_definition::Pattern::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl !core::marker::Freeze for syntect::parsing::syntax_definition::Pattern
+impl core::marker::Freeze for syntect::parsing::syntax_definition::Pattern
 impl core::marker::Send for syntect::parsing::syntax_definition::Pattern
 impl core::marker::Sync for syntect::parsing::syntax_definition::Pattern
 impl core::marker::Unpin for syntect::parsing::syntax_definition::Pattern
@@ -810,7 +834,7 @@ impl serde_core::ser::Serialize for syntect::parsing::syntax_definition::EscapeI
 pub fn syntect::parsing::syntax_definition::EscapeInfo::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::syntax_definition::EscapeInfo
 pub fn syntect::parsing::syntax_definition::EscapeInfo::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl !core::marker::Freeze for syntect::parsing::syntax_definition::EscapeInfo
+impl core::marker::Freeze for syntect::parsing::syntax_definition::EscapeInfo
 impl core::marker::Send for syntect::parsing::syntax_definition::EscapeInfo
 impl core::marker::Sync for syntect::parsing::syntax_definition::EscapeInfo
 impl core::marker::Unpin for syntect::parsing::syntax_definition::EscapeInfo
@@ -820,8 +844,8 @@ pub struct syntect::parsing::syntax_definition::MatchIter<'a>
 impl<'a> core::fmt::Debug for syntect::parsing::syntax_definition::MatchIter<'a>
 pub fn syntect::parsing::syntax_definition::MatchIter<'a>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a> core::iter::traits::iterator::Iterator for syntect::parsing::syntax_definition::MatchIter<'a>
-pub type syntect::parsing::syntax_definition::MatchIter<'a>::Item = (&'a syntect::parsing::syntax_definition::Context, usize)
-pub fn syntect::parsing::syntax_definition::MatchIter<'a>::next(&mut self) -> core::option::Option<(&'a syntect::parsing::syntax_definition::Context, usize)>
+pub type syntect::parsing::syntax_definition::MatchIter<'a>::Item = core::result::Result<(&'a syntect::parsing::syntax_definition::Context, usize), syntect::parsing::ParsingError>
+pub fn syntect::parsing::syntax_definition::MatchIter<'a>::next(&mut self) -> core::option::Option<Self::Item>
 impl<'a> core::marker::Freeze for syntect::parsing::syntax_definition::MatchIter<'a>
 impl<'a> core::marker::Send for syntect::parsing::syntax_definition::MatchIter<'a>
 impl<'a> core::marker::Sync for syntect::parsing::syntax_definition::MatchIter<'a>
@@ -834,7 +858,7 @@ pub syntect::parsing::syntax_definition::MatchPattern::has_captures: bool
 pub syntect::parsing::syntax_definition::MatchPattern::operation: syntect::parsing::syntax_definition::MatchOperation
 pub syntect::parsing::syntax_definition::MatchPattern::regex: syntect::parsing::Regex
 pub syntect::parsing::syntax_definition::MatchPattern::scope: alloc::vec::Vec<syntect::parsing::Scope>
-pub syntect::parsing::syntax_definition::MatchPattern::with_prototype: core::option::Option<syntect::parsing::syntax_definition::ContextReference>
+pub syntect::parsing::syntax_definition::MatchPattern::with_prototype: core::option::Option<alloc::boxed::Box<syntect::parsing::syntax_definition::ContextReference>>
 impl syntect::parsing::syntax_definition::MatchPattern
 pub fn syntect::parsing::syntax_definition::MatchPattern::new(has_captures: bool, regex_str: alloc::string::String, scope: alloc::vec::Vec<syntect::parsing::Scope>, captures: core::option::Option<syntect::parsing::syntax_definition::CaptureMapping>, operation: syntect::parsing::syntax_definition::MatchOperation, with_prototype: core::option::Option<syntect::parsing::syntax_definition::ContextReference>) -> syntect::parsing::syntax_definition::MatchPattern
 pub fn syntect::parsing::syntax_definition::MatchPattern::regex(&self) -> &syntect::parsing::Regex
@@ -851,7 +875,7 @@ impl serde_core::ser::Serialize for syntect::parsing::syntax_definition::MatchPa
 pub fn syntect::parsing::syntax_definition::MatchPattern::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::syntax_definition::MatchPattern
 pub fn syntect::parsing::syntax_definition::MatchPattern::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl !core::marker::Freeze for syntect::parsing::syntax_definition::MatchPattern
+impl core::marker::Freeze for syntect::parsing::syntax_definition::MatchPattern
 impl core::marker::Send for syntect::parsing::syntax_definition::MatchPattern
 impl core::marker::Sync for syntect::parsing::syntax_definition::MatchPattern
 impl core::marker::Unpin for syntect::parsing::syntax_definition::MatchPattern
@@ -863,6 +887,7 @@ pub syntect::parsing::syntax_definition::SyntaxDefinition::extends: alloc::vec::
 pub syntect::parsing::syntax_definition::SyntaxDefinition::file_extensions: alloc::vec::Vec<alloc::string::String>
 pub syntect::parsing::syntax_definition::SyntaxDefinition::first_line_match: core::option::Option<alloc::string::String>
 pub syntect::parsing::syntax_definition::SyntaxDefinition::hidden: bool
+pub syntect::parsing::syntax_definition::SyntaxDefinition::lines_include_newline: bool
 pub syntect::parsing::syntax_definition::SyntaxDefinition::name: alloc::string::String
 pub syntect::parsing::syntax_definition::SyntaxDefinition::scope: syntect::parsing::Scope
 pub syntect::parsing::syntax_definition::SyntaxDefinition::variables: std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>
@@ -953,6 +978,7 @@ pub syntect::parsing::ParseSyntaxError::MainMissing
 pub syntect::parsing::ParseSyntaxError::MissingMandatoryKey(&'static str)
 pub syntect::parsing::ParseSyntaxError::RegexCompileError(alloc::string::String, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)>)
 pub syntect::parsing::ParseSyntaxError::TypeMismatch
+pub syntect::parsing::ParseSyntaxError::VariableCycle(alloc::string::String)
 impl core::error::Error for syntect::parsing::ParseSyntaxError
 pub fn syntect::parsing::ParseSyntaxError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for syntect::parsing::ParseSyntaxError
@@ -967,8 +993,12 @@ impl !core::panic::unwind_safe::RefUnwindSafe for syntect::parsing::ParseSyntaxE
 impl !core::panic::unwind_safe::UnwindSafe for syntect::parsing::ParseSyntaxError
 #[non_exhaustive] pub enum syntect::parsing::ParsingError
 pub syntect::parsing::ParsingError::BadMatchIndex(usize)
+pub syntect::parsing::ParsingError::CorruptLazyContexts(alloc::string::String)
 pub syntect::parsing::ParsingError::MissingContext(syntect::parsing::syntax_definition::ContextId)
 pub syntect::parsing::ParsingError::MissingMainContext
+pub syntect::parsing::ParsingError::RegexCompile
+pub syntect::parsing::ParsingError::RegexCompile::error: alloc::string::String
+pub syntect::parsing::ParsingError::RegexCompile::pattern: alloc::string::String
 pub syntect::parsing::ParsingError::TimeLimitExceeded
 pub syntect::parsing::ParsingError::TimeLimitExceeded::timeout: core::time::Duration
 pub syntect::parsing::ParsingError::TokenLimitExceeded
@@ -1091,7 +1121,7 @@ pub fn syntect::parsing::Regex::regex_str(&self) -> &str
 pub fn syntect::parsing::Regex::search(&self, text: &str, begin: usize, end: usize, region: core::option::Option<&mut syntect::parsing::Region>, allow_empty: bool) -> bool
 pub fn syntect::parsing::Regex::try_compile(regex_str: &str) -> core::option::Option<alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)>>
 impl core::clone::Clone for syntect::parsing::Regex
-pub fn syntect::parsing::Regex::clone(&self) -> Self
+pub fn syntect::parsing::Regex::clone(&self) -> syntect::parsing::Regex
 impl core::cmp::Eq for syntect::parsing::Regex
 impl core::cmp::PartialEq for syntect::parsing::Regex
 pub fn syntect::parsing::Regex::eq(&self, other: &syntect::parsing::Regex) -> bool
@@ -1101,7 +1131,7 @@ impl serde_core::ser::Serialize for syntect::parsing::Regex
 pub fn syntect::parsing::Regex::serialize<S>(&self, serializer: S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error> where S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::Regex
 pub fn syntect::parsing::Regex::deserialize<D>(deserializer: D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error> where D: serde_core::de::Deserializer<'de>
-impl !core::marker::Freeze for syntect::parsing::Regex
+impl core::marker::Freeze for syntect::parsing::Regex
 impl core::marker::Send for syntect::parsing::Regex
 impl core::marker::Sync for syntect::parsing::Regex
 impl core::marker::Unpin for syntect::parsing::Regex
@@ -1226,6 +1256,7 @@ pub syntect::parsing::SyntaxDefinition::extends: alloc::vec::Vec<alloc::string::
 pub syntect::parsing::SyntaxDefinition::file_extensions: alloc::vec::Vec<alloc::string::String>
 pub syntect::parsing::SyntaxDefinition::first_line_match: core::option::Option<alloc::string::String>
 pub syntect::parsing::SyntaxDefinition::hidden: bool
+pub syntect::parsing::SyntaxDefinition::lines_include_newline: bool
 pub syntect::parsing::SyntaxDefinition::name: alloc::string::String
 pub syntect::parsing::SyntaxDefinition::scope: syntect::parsing::Scope
 pub syntect::parsing::SyntaxDefinition::variables: std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>
@@ -1256,8 +1287,9 @@ pub syntect::parsing::SyntaxReference::first_line_match: core::option::Option<al
 pub syntect::parsing::SyntaxReference::hidden: bool
 pub syntect::parsing::SyntaxReference::name: alloc::string::String
 pub syntect::parsing::SyntaxReference::scope: syntect::parsing::Scope
-pub syntect::parsing::SyntaxReference::variables: std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>
 pub syntect::parsing::SyntaxReference::version: u32
+impl syntect::parsing::SyntaxReference
+pub fn syntect::parsing::SyntaxReference::variables(&self) -> core::result::Result<std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>, syntect::parsing::ParsingError>
 impl core::clone::Clone for syntect::parsing::SyntaxReference
 pub fn syntect::parsing::SyntaxReference::clone(&self) -> syntect::parsing::SyntaxReference
 impl core::fmt::Debug for syntect::parsing::SyntaxReference
@@ -1285,9 +1317,11 @@ pub fn syntect::parsing::SyntaxSet::find_syntax_plain_text(&self) -> &syntect::p
 pub fn syntect::parsing::SyntaxSet::find_unlinked_contexts(&self) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
 pub fn syntect::parsing::SyntaxSet::forget_all_contexts(&mut self) -> usize
 pub fn syntect::parsing::SyntaxSet::forget_contexts(&mut self, index: usize) -> bool
+pub fn syntect::parsing::SyntaxSet::from_uncompressed_static(data: &'static [u8]) -> core::result::Result<syntect::parsing::SyntaxSet, syntect::dumps::DumpError>
 pub fn syntect::parsing::SyntaxSet::into_builder(self) -> syntect::parsing::SyntaxSetBuilder
 pub fn syntect::parsing::SyntaxSet::is_materialized(&self, index: usize) -> bool
 pub fn syntect::parsing::SyntaxSet::load_from_folder<P: core::convert::AsRef<std::path::Path>>(folder: P) -> core::result::Result<syntect::parsing::SyntaxSet, syntect::LoadingError>
+pub fn syntect::parsing::SyntaxSet::materialize(&self, index: usize) -> core::result::Result<(), syntect::parsing::ParsingError>
 pub fn syntect::parsing::SyntaxSet::new() -> syntect::parsing::SyntaxSet
 pub fn syntect::parsing::SyntaxSet::syntaxes(&self) -> &[syntect::parsing::SyntaxReference]
 pub fn syntect::parsing::SyntaxSet::warnings(&self) -> &[alloc::string::String]
@@ -1323,7 +1357,7 @@ impl core::clone::Clone for syntect::parsing::SyntaxSetBuilder
 pub fn syntect::parsing::SyntaxSetBuilder::clone(&self) -> syntect::parsing::SyntaxSetBuilder
 impl core::default::Default for syntect::parsing::SyntaxSetBuilder
 pub fn syntect::parsing::SyntaxSetBuilder::default() -> syntect::parsing::SyntaxSetBuilder
-impl core::marker::Freeze for syntect::parsing::SyntaxSetBuilder
+impl !core::marker::Freeze for syntect::parsing::SyntaxSetBuilder
 impl core::marker::Send for syntect::parsing::SyntaxSetBuilder
 impl core::marker::Sync for syntect::parsing::SyntaxSetBuilder
 impl core::marker::Unpin for syntect::parsing::SyntaxSetBuilder

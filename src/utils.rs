@@ -10,7 +10,8 @@ pub fn walk_dir<P: AsRef<Path>>(folder: P) -> WalkDir {
     WalkDir::new(folder).follow_links(true)
 }
 
-#[cfg(all(test, feature = "parsing"))]
+// Read from the YAML in `testdata/Packages`, which only `yaml-load` can do.
+#[cfg(all(test, feature = "yaml-load"))]
 pub mod testdata {
     use std::sync::LazyLock;
 

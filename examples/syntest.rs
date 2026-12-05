@@ -299,7 +299,7 @@ fn process_assertions(
     // format the scope selector to include a space at the beginning, because, currently, ScopeSelector expects excludes to begin with " -"
     // and they are sometimes in the syntax test as ^^^-comment, for example
     let selector =
-        ScopeSelectors::from_str(&format!(" {}", &assertion.scope_selector_text)).unwrap();
+        ScopeSelectors::from_str(&format!(" {}", assertion.scope_selector_text)).unwrap();
     // find the scope at the specified start column, and start matching the selector through the rest of the tokens on the line from there until the end column is reached
     let mut results = Vec::new();
     for scoped_text in test_against_line_scopes
@@ -629,14 +629,12 @@ fn test_file(
                 // measured against the line after it, and that is nearly always
                 // an assertion line.
                 let mut runs: Vec<Vec<ScopedText>> = Vec::with_capacity(parsed_line_buffer.len());
-                for idx in 0..parsed_line_buffer.len() {
-                    parsed_line_buffer[idx].stack_before = stack.clone();
-                    let ops = parsed_line_buffer[idx].ops.clone();
+                for record in parsed_line_buffer.iter_mut() {
+                    record.stack_before = stack.clone();
+                    let ops = record.ops.clone();
                     let mut scoped = Vec::new();
                     let mut col: usize = 0;
-                    for (s, op) in
-                        ScopeRegionIterator::new(&ops, &parsed_line_buffer[idx].line_text)
-                    {
+                    for (s, op) in ScopeRegionIterator::new(&ops, &record.line_text) {
                         stack.apply(op).unwrap();
                         if s.is_empty() {
                             continue;
@@ -728,7 +726,7 @@ fn test_file(
             }
             let mut col: usize = 0;
             for (s, op) in ScopeRegionIterator::new(&ops, &line) {
-                if let Err(_) = stack.apply(op) {
+                if stack.apply(op).is_err() {
                     // Scope stack error (e.g. NoClearedScopesToRestore) - treat as test failure
                     if !out_opts.summary {
                         eprintln!("  Scope stack error on line {}", current_line_number);
