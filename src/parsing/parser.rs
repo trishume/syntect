@@ -1751,13 +1751,10 @@ impl ParseState {
                 .is_some_and(|cached| cached.answers(&entry.regex, start))
             {
                 let mut esc_regions = Region::new();
-                let matched = entry.regex.try_search(
-                    line,
-                    start,
-                    line.len(),
-                    Some(&mut esc_regions),
-                    true,
-                )?;
+                let matched = entry
+                    .regex
+                    .try_search(line, start, line.len(), Some(&mut esc_regions), true)
+                    .map_err(|error| *error)?;
                 *slot = Some(EscapeSearch {
                     regex_str: entry.regex.regex_str().to_owned(),
                     origin: start,
@@ -1814,15 +1811,18 @@ impl ParseState {
                         }
                     }
 
-                    if let Some(match_region) = self.search_with_end(
-                        line,
-                        start,
-                        search_end,
-                        match_pat,
-                        captures,
-                        search_cache,
-                        regions,
-                    )? {
+                    if let Some(match_region) = self
+                        .search_with_end(
+                            line,
+                            start,
+                            search_end,
+                            match_pat,
+                            captures,
+                            search_cache,
+                            regions,
+                        )
+                        .map_err(|error| *error)?
+                    {
                         let (match_start, match_end) = match_region.pos(0).unwrap();
 
                         // println!("matched pattern {:?} at start {} end {} (pop would loop: {}, min start: {}, initial start: {}, check_pop_loop: {}, stack_len: {})", match_pat, match_start, match_end, pop_would_loop, min_start, start, check_pop_loop, self.stack.len());
@@ -1905,7 +1905,8 @@ impl ParseState {
 
     /// The match is lent, not copied — out of the cache or out
     /// of `regions` — because only the one that turns out to be the best of
-    /// the candidates is ever kept, and most lookups are cache hits.
+    /// the candidates is ever kept, and most lookups are cache hits. The error
+    /// is boxed for the same reason: this answers per pattern per token.
     #[allow(clippy::too_many_arguments)]
     fn search_with_end<'c>(
         &self,
@@ -1916,7 +1917,7 @@ impl ParseState {
         captures: Option<&(Region, String)>,
         search_cache: &'c mut SearchCache,
         regions: &'c mut Region,
-    ) -> Result<Option<&'c Region>, ParsingError> {
+    ) -> Result<Option<&'c Region>, Box<ParsingError>> {
         // println!("{} - {:?} - {:?}", match_pat.regex_str, match_pat.has_captures, cur_level.captures.is_some());
         let match_ptr = match_pat as *const MatchPattern;
 

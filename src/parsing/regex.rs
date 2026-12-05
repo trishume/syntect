@@ -717,7 +717,8 @@ impl Regex {
 
     /// Check if the regex matches the given text.
     pub fn is_match(&self, text: &str) -> bool {
-        self.compiled()
+        self.engine()
+            .ok_or_else(|| self.why())
             .expect("regex string should be pre-tested")
             .is_match(text)
     }
@@ -747,6 +748,7 @@ impl Regex {
         allow_empty: bool,
     ) -> bool {
         self.find(text, begin, end, region, allow_empty)
+            .ok_or_else(|| self.why())
             .expect("regex string should be pre-tested")
     }
 
@@ -761,15 +763,18 @@ impl Regex {
         end: usize,
         region: Option<&mut Region>,
         allow_empty: bool,
-    ) -> Result<bool, crate::parsing::ParsingError> {
+    ) -> Result<bool, Box<crate::parsing::ParsingError>> {
         self.find(text, begin, end, region, allow_empty)
-            .map_err(|error| crate::parsing::ParsingError::RegexCompile {
-                pattern: self.inner.regex_str.to_string(),
-                error: error.to_string(),
+            .ok_or_else(|| {
+                Box::new(crate::parsing::ParsingError::RegexCompile {
+                    pattern: self.inner.regex_str.to_string(),
+                    error: self.why().to_string(),
+                })
             })
     }
 
-    /// The search both of those are, or why the pattern does not compile.
+    /// The search both of those are, or `None` where the pattern does not
+    /// compile. Small answers on purpose: this is asked per pattern per token.
     fn find(
         &self,
         text: &str,
@@ -777,7 +782,7 @@ impl Regex {
         end: usize,
         region: Option<&mut Region>,
         allow_empty: bool,
-    ) -> Result<bool, Box<dyn Error + Send + Sync + 'static>> {
+    ) -> Option<bool> {
         // The prefilter, in front of whichever engine is
         // about to be asked. It is a necessary condition on the *pattern*, so
         // it holds for the not-empty variant too — that one is this pattern
@@ -798,22 +803,22 @@ impl Regex {
                     // pattern string, and this is where they would disagree.
                     debug_assert!(
                         !self
-                            .compiled()
-                            .is_ok_and(|regex| regex.search(text, begin, end, None)),
+                            .engine()
+                            .is_some_and(|regex| regex.search(text, begin, end, None)),
                         "prefilter rejected a line the engine matches: {:?}",
                         self.inner.regex_str
                     );
-                    return Ok(false);
+                    return Some(false);
                 }
             }
         }
         let regex = if allow_empty {
-            self.compiled()?
+            self.engine()?
         } else {
             match self.regex_not_empty() {
                 Some(regex) => regex,
                 // A pattern that can only match empty, unless it does not compile at all.
-                None => return self.compiled().map(|_| false),
+                None => return self.engine().map(|_| false),
             }
         };
         // Skipping to the first literal is what Oniguruma does not do for a
@@ -833,7 +838,7 @@ impl Regex {
                 self.inner.regex_str
             );
         }
-        Ok(regex.search(text, from, end, region.map(|r| &mut r.region)))
+        Some(regex.search(text, from, end, region.map(|r| &mut r.region)))
     }
 
     /// Whether this pattern got a prefilter at all.
@@ -856,14 +861,19 @@ impl Regex {
             .as_deref()
     }
 
-    fn compiled(&self) -> Result<&regex_impl::Regex, Box<dyn Error + Send + Sync + 'static>> {
-        let pattern = &self.inner.regex_str;
+    /// The compiled regex, or `None` where the engine cannot compile it.
+    fn engine(&self) -> Option<&regex_impl::Regex> {
         self.inner
             .regex
-            .get_or_init(|| regex_impl::Regex::new(pattern).ok())
+            .get_or_init(|| regex_impl::Regex::new(&self.inner.regex_str).ok())
             .as_ref()
-            // Compiled again for the reason, which is only ever wanted once.
-            .ok_or_else(|| Self::try_compile(pattern).unwrap_or_else(|| "does not compile".into()))
+    }
+
+    /// Why the engine cannot compile the pattern: compiled again for the
+    /// reason, which is only ever wanted once.
+    #[cold]
+    fn why(&self) -> Box<dyn Error + Send + Sync + 'static> {
+        Self::try_compile(&self.inner.regex_str).unwrap_or_else(|| "does not compile".into())
     }
 
     fn regex_not_empty(&self) -> Option<&regex_impl::Regex> {
@@ -1236,7 +1246,7 @@ mod tests {
             ("(?i)\\bselect", "ſelect"),
         ] {
             let regex = Regex::new(pattern.to_string());
-            let engine = regex.compiled().unwrap().search(text, 0, text.len(), None);
+            let engine = regex.engine().unwrap().search(text, 0, text.len(), None);
             assert_eq!(
                 regex.search(text, 0, text.len(), None, true),
                 engine,
