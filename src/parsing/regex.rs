@@ -1,5 +1,6 @@
 use serde::de::{Deserialize, Deserializer};
 use serde::ser::{Serialize, Serializer};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::error::Error;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -155,8 +156,18 @@ impl Prefilter {
         use regex_syntax::hir::literal::{ExtractKind, Extractor, Seq};
         use std::cell::OnceCell;
 
-        fn parse(pattern: &str) -> Option<regex_syntax::hir::Hir> {
-            regex_syntax::Parser::new().parse(pattern).ok()
+        type Parsed = Option<(regex_syntax::hir::Hir, bool)>;
+        // Read with case kept, and whether it was ignored anywhere: a word in
+        // `(?i)` is then one literal, not one per spelling (see `cased`).
+        fn parse(pattern: &str) -> Parsed {
+            let mut ast = regex_syntax::ast::parse::Parser::new()
+                .parse(pattern)
+                .ok()?;
+            let caseless = case_kept(&mut ast);
+            let hir = regex_syntax::hir::translate::Translator::new()
+                .translate(pattern, &ast)
+                .ok()?;
+            Some((hir, caseless))
         }
         // A pattern `regex-syntax` will not read may still *start* with one it
         // will. `(?=X)…` says that a match here requires `X` to match here
@@ -183,52 +194,78 @@ impl Prefilter {
         let pattern = spelled.as_str();
         let widened = widened(pattern);
         let readings: [Option<&str>; 5] = [
-            Some(pattern),
+            // `regex-syntax` reads no lookaround, and would only say so at the end.
+            Some(pattern).filter(|pattern| !has_lookaround(pattern)),
             lookahead_head(pattern),
             lookaround_free_head(pattern),
             lookahead_head(pattern).and_then(lookaround_free_head),
             widened.as_deref(),
         ];
+        // A reading the same as an earlier one can only say what that one said.
+        let readings: [Option<&str>; 5] = std::array::from_fn(|i| {
+            readings[i].filter(|reading| !readings[..i].contains(&Some(reading)))
+        });
         // Oniguruma's `\G` matches where the search began, so moving the start moves it.
         let movable = !pattern.contains("\\G");
-        let folds = regex_impl::FOLDS_TO_SEVERAL && ignores_case(pattern);
         // Each reading is parsed, and its literals extracted, at most once:
-        // the pass for not-empty searches differs only in what `of` keeps.
-        let parsed: [OnceCell<Option<regex_syntax::hir::Hir>>; 5] = Default::default();
-        let prefixes: [OnceCell<Option<Seq>>; 5] = Default::default();
-        let suffixes: [OnceCell<Option<Seq>>; 5] = Default::default();
+        // the pass for not-empty searches differs only in what `literals_of` keeps.
+        let parsed: [OnceCell<Parsed>; 5] = Default::default();
+        let prefixes: [OnceCell<Option<(Seq, bool)>>; 5] = Default::default();
+        let suffixes: [OnceCell<Option<(Seq, bool)>>; 5] = Default::default();
         fn literals<'a>(
-            cell: &'a OnceCell<Option<Seq>>,
-            parsed: &OnceCell<Option<regex_syntax::hir::Hir>>,
+            cell: &'a OnceCell<Option<(Seq, bool)>>,
+            parsed: &OnceCell<Parsed>,
             reading: Option<&str>,
             kind: ExtractKind,
-        ) -> Option<&'a Seq> {
+        ) -> Option<(&'a Seq, bool)> {
             cell.get_or_init(|| {
-                let hir = parsed.get_or_init(|| reading.and_then(parse));
-                hir.as_ref()
-                    .map(|hir| Extractor::new().kind(kind).extract(hir))
+                let parsed = parsed.get_or_init(|| reading.and_then(parse));
+                parsed
+                    .as_ref()
+                    .map(|(hir, caseless)| (Extractor::new().kind(kind).extract(hir), *caseless))
             })
             .as_ref()
+            .map(|(seq, caseless)| (seq, *caseless))
         }
+        // A second pass over literals the first found nothing in finds nothing
+        // either, unless an empty match was what stopped it.
+        let worth = |seq: &Seq, not_empty: bool| {
+            !not_empty
+                || seq.literals().is_some_and(|literals| {
+                    literals
+                        .iter()
+                        .any(|literal| literal.is_exact() && literal.is_empty())
+                })
+        };
+        // An automaton costs more to build and to search with than SIMD, so
+        // an end SIMD can search is taken before either end that needs one.
         let found = |indices: &[usize], not_empty| {
             indices.iter().find_map(|&i| {
-                let prefix = literals(&prefixes[i], &parsed[i], readings[i], ExtractKind::Prefix)?;
-                match Self::of(prefix, End::Start, folds, not_empty) {
-                    Some(literals) => Some(Prefilter {
-                        literals,
-                        starts: movable,
-                        not_empty,
-                    }),
-                    None => {
-                        let suffix =
-                            literals(&suffixes[i], &parsed[i], readings[i], ExtractKind::Suffix)?;
-                        Self::of(suffix, End::Finish, folds, not_empty).map(|literals| Prefilter {
-                            literals,
-                            starts: false,
-                            not_empty,
+                let narrowed: [OnceCell<Option<Vec<Vec<u8>>>>; 2] = Default::default();
+                let prefilter = |end: End, automaton| {
+                    let literals = narrowed[end as usize]
+                        .get_or_init(|| {
+                            let (cells, kind) = match end {
+                                End::Start => (&prefixes, ExtractKind::Prefix),
+                                End::Finish => (&suffixes, ExtractKind::Suffix),
+                            };
+                            let (seq, caseless) =
+                                literals(&cells[i], &parsed[i], readings[i], kind)?;
+                            worth(seq, not_empty)
+                                .then(|| Self::literals_of(seq, end, caseless, not_empty))
+                                .flatten()
                         })
-                    }
-                }
+                        .as_deref()?;
+                    Some(Prefilter {
+                        literals: Self::searcher(literals, automaton)?,
+                        starts: movable && matches!(end, End::Start),
+                        not_empty,
+                    })
+                };
+                prefilter(End::Start, false)
+                    .or_else(|| prefilter(End::Finish, false))
+                    .or_else(|| prefilter(End::Start, true))
+                    .or_else(|| prefilter(End::Finish, true))
             })
         };
         // Failing that, the same without the matches that are empty, which a
@@ -238,66 +275,68 @@ impl Prefilter {
         found(&[0, 1, 2, 3, 4], false).or_else(|| found(&[0, 2, 4], true))
     }
 
-    /// The searcher for `seq`, the literals at `end` of every match. Where
-    /// the engine `folds` a character to several, each is first cut to what
-    /// [`unfolded`] says a matching text has to hold.
-    fn of(
+    /// The literals of `seq` worth a searcher, those at `end` of every match. Where
+    /// the pattern ignores case they are `caseless`, read with case kept: each
+    /// is searched for in every spelling the engine matches (see [`cased`]),
+    /// and where the engine also folds a character to several, first cut to
+    /// what [`unfolded`] says a matching text has to hold.
+    fn literals_of(
         seq: &regex_syntax::hir::literal::Seq,
         end: End,
-        folds: bool,
+        caseless: bool,
         not_empty: bool,
-    ) -> Option<Literals> {
-        let mut literals: Vec<&[u8]> = seq
+    ) -> Option<Vec<Vec<u8>>> {
+        let kept = seq
             .literals()?
             .iter()
             // An exact empty literal is a whole match that is empty.
-            .filter(|literal| !(not_empty && literal.is_exact() && literal.is_empty()))
-            .map(|literal| match folds {
-                true => unfolded(literal.as_bytes(), literal.is_exact(), end),
-                false => literal.as_bytes(),
-            })
-            .collect();
-        // An empty literal is in everything and rules nothing out; one that
-        // is long enough to be worth searching for is the point.
-        if literals.is_empty() || literals.iter().any(|literal| literal.is_empty()) {
-            return None;
-        }
-        literals.sort_unstable();
-        literals.dedup();
-        // A very wide alternation costs more to run than the searches it
-        // saves. `(?i:...)` is what produces these: case folding turns four
-        // letters into sixteen literals. Shorter literals are still at that
-        // end of every match, so they are cut until few enough are left:
-        // `(@)(?i:supports)` is searched for its `@`.
-        let mut keep = literals.iter().map(|literal| literal.len()).max()?;
-        while literals.len() > 64 && keep > 1 {
-            keep -= 1;
-            for literal in &mut literals {
-                let cut = literal.len().saturating_sub(keep);
-                *literal = match end {
-                    End::Start => &literal[..literal.len() - cut],
-                    End::Finish => &literal[cut..],
-                };
-            }
-            literals.sort_unstable();
-            literals.dedup();
-        }
-        if literals.len() > 64 {
-            return None;
-        }
-        if let [only] = literals[..] {
+            .filter(|literal| !(not_empty && literal.is_exact() && literal.is_empty()));
+        Some(if caseless {
+            let folded: Vec<Vec<Caseless>> = kept
+                .map(|literal| {
+                    let bytes = match regex_impl::FOLDS_TO_SEVERAL {
+                        true => unfolded(literal.as_bytes(), literal.is_exact(), end),
+                        false => literal.as_bytes(),
+                    };
+                    whole_chars(bytes, end).chars().map(Caseless::of).collect()
+                })
+                .collect();
+            let weight = |literal: &[Caseless]| {
+                literal
+                    .iter()
+                    .fold(1usize, |n, c| n.saturating_mul(c.spellings))
+            };
+            narrowed(folded.iter().map(Vec::as_slice).collect(), end, weight)?
+                .into_iter()
+                .flat_map(spellings)
+                .collect()
+        } else {
+            narrowed(kept.map(|literal| literal.as_bytes()).collect(), end, |_| 1)?
+                .into_iter()
+                .map(<[u8]>::to_vec)
+                .collect()
+        })
+    }
+
+    /// The searcher for `literals`: SIMD's, or else, given leave to build
+    /// one, an `automaton`.
+    fn searcher(literals: &[Vec<u8>], automaton: bool) -> Option<Literals> {
+        if let [only] = literals {
             return Some(Literals::One(
                 memchr::memmem::Finder::new(only).into_owned(),
             ));
         }
-        let mut packed = aho_corasick::packed::Config::new().builder();
-        if let Some(set) = packed.extend(&literals).build() {
-            return Some(Literals::Packed(Box::new(set)));
+        if !automaton {
+            let mut packed = aho_corasick::packed::Config::new().builder();
+            return packed
+                .extend(literals)
+                .build()
+                .map(|set| Literals::Packed(Box::new(set)));
         }
         // Leftmost, since the standard kind reports the match that ends first.
         let set = aho_corasick::AhoCorasick::builder()
             .match_kind(aho_corasick::MatchKind::LeftmostFirst)
-            .build(&literals)
+            .build(literals)
             .ok()?;
         Some(Literals::Any(Box::new(set)))
     }
@@ -308,6 +347,186 @@ impl Prefilter {
 enum End {
     Start,
     Finish,
+}
+
+/// `literals` cut from their open `end` until few enough are left, each
+/// standing for `weight` of them; `None` where that leaves none or empty ones.
+///
+/// A very wide alternation costs more to run than the searches it saves.
+/// `(?i:...)` is what produces these: case folding turns four letters into
+/// sixteen literals. Shorter literals are still at that end of every match, so
+/// they are cut until few enough are left: `(@)(?i:supports)` is searched for
+/// its `@`.
+fn narrowed<T: Ord>(
+    mut literals: Vec<&[T]>,
+    end: End,
+    weight: impl Fn(&[T]) -> usize,
+) -> Option<Vec<&[T]>> {
+    // An empty literal is in everything and rules nothing out.
+    if literals.is_empty() || literals.iter().any(|literal| literal.is_empty()) {
+        return None;
+    }
+    let total = |literals: &[&[T]]| {
+        literals
+            .iter()
+            .fold(0usize, |sum, literal| sum.saturating_add(weight(literal)))
+    };
+    minimal(&mut literals, end);
+    let mut keep = literals.iter().map(|literal| literal.len()).max()?;
+    while total(&literals) > 64 && keep > 1 {
+        keep -= 1;
+        for literal in &mut literals {
+            let cut = literal.len().saturating_sub(keep);
+            *literal = match end {
+                End::Start => &literal[..literal.len() - cut],
+                End::Finish => &literal[cut..],
+            };
+        }
+        minimal(&mut literals, end);
+    }
+    (total(&literals) <= 64).then_some(literals)
+}
+
+/// `literals` without the ones that hold another at `end`: a match holding
+/// `ab` holds `a` there too, so searching for `ab` as well finds nothing more.
+fn minimal<T: Ord>(literals: &mut Vec<&[T]>, end: End) {
+    match end {
+        End::Start => {
+            literals.sort_unstable();
+            literals.dedup_by(|literal, kept| literal.starts_with(kept));
+        }
+        End::Finish => {
+            literals.sort_unstable_by(|a, b| a.iter().rev().cmp(b.iter().rev()));
+            literals.dedup_by(|literal, kept| literal.ends_with(kept));
+        }
+    }
+}
+
+/// Every character `c` matches where case is ignored, smallest first: its
+/// simple case folding, which is what `regex-syntax` reads `(?i)` as.
+fn cased(c: char) -> Cow<'static, [char]> {
+    static ASCII: [char; 128] = {
+        let mut chars = ['\0'; 128];
+        let mut at = 0;
+        while at < 128 {
+            chars[at] = at as u8 as char;
+            at += 1;
+        }
+        chars
+    };
+    static LETTERS: [[char; 2]; 26] = {
+        let mut letters = [['\0'; 2]; 26];
+        let mut at = 0;
+        while at < 26 {
+            letters[at] = [(b'A' + at as u8) as char, (b'a' + at as u8) as char];
+            at += 1;
+        }
+        letters
+    };
+    match c.to_ascii_lowercase() {
+        // The Kelvin sign and the long s fold to these two.
+        'k' => Cow::Borrowed(&['K', 'k', '\u{212a}']),
+        's' => Cow::Borrowed(&['S', 's', 'ſ']),
+        lower @ 'a'..='z' => Cow::Borrowed(&LETTERS[lower as usize - 'a' as usize]),
+        _ if c.is_ascii() => Cow::Borrowed(std::slice::from_ref(&ASCII[c as usize])),
+        _ => {
+            use regex_syntax::hir::{ClassUnicode, ClassUnicodeRange};
+            let mut class = ClassUnicode::new([ClassUnicodeRange::new(c, c)]);
+            class.case_fold_simple();
+            Cow::Owned(
+                class
+                    .iter()
+                    .flat_map(|range| range.start()..=range.end())
+                    .collect(),
+            )
+        }
+    }
+}
+
+/// A character of a literal that ignores case: the first of its spellings,
+/// so that two spellings of one word are one literal, and how many there are.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Caseless {
+    first: char,
+    spellings: usize,
+}
+
+impl Caseless {
+    fn of(c: char) -> Self {
+        let spellings = cased(c);
+        Caseless {
+            first: spellings[0],
+            spellings: spellings.len(),
+        }
+    }
+}
+
+/// Every spelling of `literal` that ignoring case matches, as bytes.
+fn spellings(literal: &[Caseless]) -> Vec<Vec<u8>> {
+    literal.iter().fold(vec![Vec::new()], |spelled, c| {
+        let variants = cased(c.first);
+        spelled
+            .iter()
+            .flat_map(|head| {
+                variants.iter().map(move |&variant| {
+                    let mut longer = head.clone();
+                    longer.extend_from_slice(variant.encode_utf8(&mut [0; 4]).as_bytes());
+                    longer
+                })
+            })
+            .collect()
+    })
+}
+
+/// The whole characters of `literal`, which `regex-syntax` may have cut
+/// inside one at its open `end`.
+fn whole_chars(literal: &[u8], end: End) -> &str {
+    let whole = match end {
+        End::Start => match std::str::from_utf8(literal) {
+            Ok(whole) => return whole,
+            Err(error) => &literal[..error.valid_up_to()],
+        },
+        End::Finish => &literal[literal.iter().take_while(|&&b| b & 0xc0 == 0x80).count()..],
+    };
+    std::str::from_utf8(whole).unwrap_or_default()
+}
+
+/// Turns off ignoring case everywhere in `ast`, and says whether it was on
+/// anywhere. What the result matches is then matched by the pattern in some
+/// spelling, letter for letter.
+fn case_kept(ast: &mut regex_syntax::ast::Ast) -> bool {
+    use regex_syntax::ast::{Ast, Flag, Flags, FlagsItemKind, GroupKind};
+    fn kept(flags: &mut Flags) -> bool {
+        let on = flags
+            .items
+            .iter()
+            .take_while(|item| item.kind != FlagsItemKind::Negation)
+            .any(|item| item.kind == FlagsItemKind::Flag(Flag::CaseInsensitive));
+        flags
+            .items
+            .retain(|item| item.kind != FlagsItemKind::Flag(Flag::CaseInsensitive));
+        on
+    }
+    match ast {
+        Ast::Flags(set) => kept(&mut set.flags),
+        Ast::Group(group) => {
+            let on = match &mut group.kind {
+                GroupKind::NonCapturing(flags) => kept(flags),
+                _ => false,
+            };
+            case_kept(&mut group.ast) | on
+        }
+        Ast::Repetition(repetition) => case_kept(&mut repetition.ast),
+        Ast::Alternation(alternation) => alternation
+            .asts
+            .iter_mut()
+            .fold(false, |on, ast| case_kept(ast) | on),
+        Ast::Concat(concat) => concat
+            .asts
+            .iter_mut()
+            .fold(false, |on, ast| case_kept(ast) | on),
+        _ => false,
+    }
 }
 
 /// What of `literal` a text matching it has to hold, where the engine ignoring
@@ -376,16 +595,16 @@ fn unfolded(literal: &[u8], exact: bool, end: End) -> &[u8] {
     }
 }
 
-/// Whether `pattern` turns on ignoring case anywhere, as `(?i)` or `(?i:…)`.
-fn ignores_case(pattern: &str) -> bool {
+/// How a lookaround group opens.
+const LOOKAROUNDS: [&str; 4] = ["(?=", "(?!", "(?<=", "(?<!"];
+
+/// Whether `pattern` has a lookaround anywhere.
+fn has_lookaround(pattern: &str) -> bool {
     structure(pattern).into_iter().any(|(at, c)| {
         c == b'('
-            && pattern[at..].strip_prefix("(?").is_some_and(|flags| {
-                flags
-                    .bytes()
-                    .take_while(u8::is_ascii_alphabetic)
-                    .any(|c| c == b'i')
-            })
+            && LOOKAROUNDS
+                .iter()
+                .any(|open| pattern[at..].starts_with(open))
     })
 }
 
@@ -454,7 +673,7 @@ fn lookaround_free_head(pattern: &str) -> Option<&str> {
             b'(' => {
                 if depth == 0
                     && cut.is_none()
-                    && ["(?=", "(?!", "(?<=", "(?<!"]
+                    && LOOKAROUNDS
                         .iter()
                         .any(|open| pattern[at..].starts_with(open))
                 {
@@ -563,10 +782,7 @@ fn widened(pattern: &str) -> Option<String> {
                 quantified = false;
                 continue;
             }
-            if ["(?=", "(?!", "(?<=", "(?<!"]
-                .iter()
-                .any(|o| rest.starts_with(o))
-            {
+            if LOOKAROUNDS.iter().any(|o| rest.starts_with(o)) {
                 // And whatever quantified it, or that would quantify the atom before.
                 at = close + 1;
                 let after = &pattern[at..];
@@ -1384,6 +1600,57 @@ mod tests {
         }
         let first = Regex::new("(?i)\\bfirst\\b".into());
         assert_eq!(first.has_prefilter(), !regex_impl::FOLDS_TO_SEVERAL);
+    }
+
+    #[test]
+    fn a_letter_is_spelled_as_regex_syntax_folds_it() {
+        use regex_syntax::hir::{ClassUnicode, ClassUnicodeRange};
+        for c in (0..=0x7f_u8)
+            .map(char::from)
+            .chain(['ſ', '\u{212a}', 'é', 'θ'])
+        {
+            let mut class = ClassUnicode::new([ClassUnicodeRange::new(c, c)]);
+            class.case_fold_simple();
+            let folded: Vec<char> = class
+                .iter()
+                .flat_map(|range| range.start()..=range.end())
+                .collect();
+            assert_eq!(cased(c)[..], folded[..], "{c:?}");
+        }
+    }
+
+    #[test]
+    fn a_pattern_that_ignores_case_is_filtered_on_every_spelling() {
+        for (pattern, text) in [
+            ("(?i)\\bkey\\b", "a \u{212a}EY"),
+            ("(?i:select)", "x ſELECT"),
+            ("\\b(?i:translateZ)", "TRANSLATEz"),
+            ("(?i:caf\u{e9})", "CAF\u{c9}"),
+            ("(?i:a(?-i)b)", "Ab"),
+            ("(?i:a(?-i)b)", "AB"),
+            ("(?-i:x)(?i:y)", "xY"),
+            (
+                "(</?)((?xi: html | head | body )(?=[\\t\\n\\f /<>]))",
+                "</HeAd>",
+            ),
+        ] {
+            let regex = Regex::new(pattern.to_string());
+            assert!(regex.has_prefilter(), "{pattern}");
+            let engine = regex.engine().unwrap().search(text, 0, text.len(), None);
+            assert_eq!(
+                regex.search(text, 0, text.len(), None, true),
+                engine,
+                "{pattern} in {text:?}"
+            );
+        }
+        let mut ast = regex_syntax::ast::parse::Parser::new()
+            .parse("(?-i)x(?s-i:y)")
+            .unwrap();
+        assert!(!case_kept(&mut ast));
+        let mut ast = regex_syntax::ast::parse::Parser::new()
+            .parse("x(?:y(?mi)z)")
+            .unwrap();
+        assert!(case_kept(&mut ast));
     }
 
     #[test]
