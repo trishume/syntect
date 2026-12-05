@@ -2948,7 +2948,10 @@ contexts:
         let main_context = ps
             .get_context(&syntax.context_ids().expect("lazy contexts")["main"])
             .expect("#[cfg(test)]");
-        let count = syntax_definition::context_iter(&ps, main_context).count();
+        let count = syntax_definition::context_iter(&ps, main_context)
+            .collect::<Result<Vec<_>, _>>()
+            .expect("#[cfg(test)]")
+            .len();
         assert_eq!(count, 185);
     }
 
@@ -5246,6 +5249,34 @@ contexts:
             .parse_line("x\n", &ss)
             .expect_err("corrupt context bytes are an error");
         assert!(matches!(err, ParsingError::CorruptLazyContexts(_)), "{err}");
+    }
+
+    /// Each context is unpacked when a parse first reaches it, so bytes
+    /// damaged past the header fail mid-parse: through an `include`, the
+    /// walk of a context's patterns, or a `push`, the target's meta scopes.
+    #[test]
+    fn a_context_damaged_past_the_header_is_an_error_not_a_panic() {
+        for reach in ["- include: other", "- match: 'x'\n      push: other"] {
+            let yaml = format!(
+                "name: Tiny\nscope: source.tiny\ncontexts:\n  main:\n    {reach}\n  other:\n    - meta_scope: meta.other.tiny\n    - match: 'y'\n      scope: keyword.tiny\n"
+            );
+            let syntax = SyntaxDefinition::load_from_str(&yaml, true, None).unwrap();
+            let mut builder = SyntaxSetBuilder::new();
+            builder.add(syntax);
+            let mut ss = builder.build();
+            let other = ss.syntaxes[0].context_ids().unwrap()["other"].context_index();
+            let mut plain =
+                crate::dumps::decompress(&ss.syntaxes[0].serialized_lazy_contexts).unwrap();
+            let layout = Layout::of(&plain).unwrap();
+            let at = plain.len() - layout.tail.len() - layout.contexts.len();
+            let bytes = at + layout.bounds[other] as usize..at + layout.bounds[other + 1] as usize;
+            plain[bytes].fill(0xff);
+            ss.syntaxes[0].serialized_lazy_contexts = crate::dumps::compress(&plain);
+            let err = ParseState::new(&ss.syntaxes[0])
+                .parse_line("x\n", &ss)
+                .expect_err("a damaged context is an error");
+            assert!(matches!(err, ParsingError::CorruptLazyContexts(_)), "{reach}: {err}");
+        }
     }
 
     /// A pattern the engine cannot compile — here put in by hand, as a dump

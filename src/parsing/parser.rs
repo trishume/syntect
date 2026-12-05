@@ -3282,21 +3282,19 @@ impl ParseState {
                             // Restore cur.clear_scopes, and re-push target.meta_scope
                             // + target.meta_content_scope in the correct order.
                             || cur_context.clear_scopes.is_some()))
-                        || context_refs.iter().any(|r| {
-                            let ctx = r.resolve(syntax_set).unwrap();
-
-                            !ctx.meta_content_scope.is_empty()
-                                || (ctx.clear_scopes.is_some() && is_set)
-                        });
+                        || context_refs.iter().try_fold(false, |any, r| {
+                            Ok::<_, ParsingError>(any || {
+                                let ctx = r.resolve(syntax_set)?;
+                                !ctx.meta_content_scope.is_empty()
+                                    || (ctx.clear_scopes.is_some() && is_set)
+                            })
+                        })?;
                     if repush {
                         // remove previously pushed meta scopes, so that meta content scopes will be applied in the correct order
                         let mut num_to_pop: usize = context_refs
                             .iter()
-                            .map(|r| {
-                                let ctx = r.resolve(syntax_set).unwrap();
-                                ctx.meta_scope.len()
-                            })
-                            .sum();
+                            .map(|r| r.resolve(syntax_set).map(|ctx| ctx.meta_scope.len()))
+                            .sum::<Result<usize, _>>()?;
 
                         // also pop off the original context's meta scopes
                         if is_set {
@@ -3723,11 +3721,11 @@ impl ParseState {
             let context = syntax_set.get_context(&context_id)?;
             let captures = {
                 let mut uses_backrefs = context.uses_backrefs;
-                if !proto_ids.is_empty() {
-                    uses_backrefs = uses_backrefs
-                        || proto_ids
-                            .iter()
-                            .any(|id| syntax_set.get_context(id).unwrap().uses_backrefs);
+                for id in &proto_ids {
+                    if uses_backrefs {
+                        break;
+                    }
+                    uses_backrefs = syntax_set.get_context(id)?.uses_backrefs;
                 }
                 if uses_backrefs {
                     Some((regions.clone(), line.to_owned()))

@@ -823,8 +823,8 @@ pub struct syntect::parsing::syntax_definition::MatchIter<'a>
 impl<'a> core::fmt::Debug for syntect::parsing::syntax_definition::MatchIter<'a>
 pub fn syntect::parsing::syntax_definition::MatchIter<'a>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a> core::iter::traits::iterator::Iterator for syntect::parsing::syntax_definition::MatchIter<'a>
-pub type syntect::parsing::syntax_definition::MatchIter<'a>::Item = (&'a syntect::parsing::syntax_definition::Context, usize)
-pub fn syntect::parsing::syntax_definition::MatchIter<'a>::next(&mut self) -> core::option::Option<(&'a syntect::parsing::syntax_definition::Context, usize)>
+pub type syntect::parsing::syntax_definition::MatchIter<'a>::Item = core::result::Result<(&'a syntect::parsing::syntax_definition::Context, usize), syntect::parsing::ParsingError>
+pub fn syntect::parsing::syntax_definition::MatchIter<'a>::next(&mut self) -> core::option::Option<Self::Item>
 impl<'a> core::marker::Freeze for syntect::parsing::syntax_definition::MatchIter<'a>
 impl<'a> core::marker::Send for syntect::parsing::syntax_definition::MatchIter<'a>
 impl<'a> core::marker::Sync for syntect::parsing::syntax_definition::MatchIter<'a>
