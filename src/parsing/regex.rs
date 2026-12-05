@@ -232,7 +232,22 @@ impl Prefilter {
         literals.dedup();
         // A very wide alternation costs more to run than the searches it
         // saves. `(?i:...)` is what produces these: case folding turns four
-        // letters into sixteen literals.
+        // letters into sixteen literals. Shorter literals are still at that
+        // end of every match, so they are cut until few enough are left:
+        // `(@)(?i:supports)` is searched for its `@`.
+        let mut keep = literals.iter().map(|literal| literal.len()).max()?;
+        while literals.len() > 64 && keep > 1 {
+            keep -= 1;
+            for literal in &mut literals {
+                let cut = literal.len().saturating_sub(keep);
+                *literal = match end {
+                    End::Start => &literal[..literal.len() - cut],
+                    End::Finish => &literal[cut..],
+                };
+            }
+            literals.sort_unstable();
+            literals.dedup();
+        }
         if literals.len() > 64 {
             return None;
         }
@@ -1215,6 +1230,22 @@ mod tests {
         }
         assert!(Regex::new(r"(//+)?\n".into()).prefilter().unwrap().starts);
         assert!(!Regex::new(r"ab(?=c|\G)".into()).prefilter().unwrap().starts);
+    }
+
+    #[test]
+    fn a_wide_set_of_literals_is_cut_short_rather_than_dropped() {
+        let mut region = Region::new();
+        for (pattern, text, found) in [
+            ("(@)(?i:supports)", "x @SuPpOrTs", Some((2, 11))),
+            ("(@)(?i:supports)", "x supports", None),
+            ("(?i:import|export)ed", "x ExPoRTed", Some((2, 10))),
+            ("(?i:import|export)ed", "x EXPORTED", None),
+        ] {
+            let regex = Regex::new(pattern.to_string());
+            assert!(regex.prefilter().is_some(), "{pattern}");
+            let matched = regex.search(text, 0, text.len(), Some(&mut region), true);
+            assert_eq!(matched.then(|| region.pos(0).unwrap()), found, "{pattern}");
+        }
     }
 
     #[test]
