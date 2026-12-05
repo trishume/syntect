@@ -66,6 +66,8 @@ jobs:
       run: |
         cd bat
         sed -i 's%\[dependencies.syntect\]%[dependencies.syntect]\npath = "../syntect"%' Cargo.toml
+        # bat's lockfile predates what this syntect asks of its dependencies.
+        cargo update -p syntect --recursive
         cargo build --release # Build bat so we can update the assets
         PATH=$PWD/target/release:$PATH ./assets/create.sh # Update assets with newly built bat
         cargo build --release # Build bat using the newly updated assets
