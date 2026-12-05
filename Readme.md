@@ -185,6 +185,8 @@ Syntaxes that use `branch_point` and `fail` change this in three ways:
 - When a `fail` revises earlier lines, the line that triggered it returns their new operations in `ParseLineOutput::replayed`, each with the number of the line it replaces. Apply those before drawing anything after them.
 - A re-highlight can stop early: once the new state `is_equivalent_to` the cached state at the same line, every line after that comes out as it did before.
 
+`HighlightLines` and `ClassedHTMLGenerator` do the first two themselves. `HighlightLines::highlight_line` cannot take back a line it has handed out, so `HighlightLines::highlight_line_final` hands back each line only once nothing can change it, as `syncat` uses it.
+
 ## Parallelizing
 
 Since 3.0, `syntect` can be used to do parsing/highlighting in parallel.

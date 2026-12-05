@@ -70,6 +70,8 @@
 - A child's `first_line_match` reads the variables it inherits through `extends`
 - A pattern the engine cannot compile, reached by a search, is `ParsingError::RegexCompile` rather than a panic [#564]
 - A context whose packed bytes are damaged is `ParsingError::CorruptLazyContexts` wherever a parse first reaches it, not a panic
+- `HighlightLines` and `ClassedHTMLGenerator` apply the corrections a cross-line `fail` sends back in `ParseLineOutput::replayed`: they dropped them, and drew the lines after a revised one from the reading the parser had abandoned
+- Add `HighlightLines::highlight_line_final` and `HighlightLines::finish`, which hand back each line as a `FinalLine` only once no later line can change it ([#617])
 
 ### Dependencies
 

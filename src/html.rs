@@ -3,8 +3,8 @@ use crate::easy::{HighlightFile, HighlightLines};
 use crate::escape::Escape;
 use crate::highlighting::{Color, FontStyle, Style, Theme};
 use crate::parsing::{
-    lock_global_scope_repo, BasicScopeStackOp, ParseState, Scope, ScopeStack, ScopeStackOp,
-    SyntaxReference, SyntaxSet,
+    lock_global_scope_repo, take_corrections, BasicScopeStackOp, Held, ParseState, Scope,
+    ScopeStack, ScopeStackOp, SyntaxReference, SyntaxSet,
 };
 use crate::util::LinesWithEndings;
 use crate::Error;
@@ -52,13 +52,65 @@ use std::path::Path;
 /// let output_html = html_generator.finalize();
 /// # }
 /// ```
+///
+/// A line a `branch_point` later reads differently is written again, so the
+/// HTML [`finalize()`] returns is what the syntax settled on.
 pub struct ClassedHTMLGenerator<'a> {
     syntax_set: &'a SyntaxSet,
-    open_spans: isize,
     parse_state: ParseState,
-    scope_stack: ScopeStack,
+    page: Page,
+    /// The lines a `fail` on a later line may still revise.
+    held: Vec<Held<Written>>,
+}
+
+/// The HTML written so far, and what writing the next line needs.
+struct Page {
     html: String,
+    scope_stack: ScopeStack,
+    open_spans: isize,
     style: ClassStyle,
+}
+
+/// Where a held line's HTML starts, and what it was written from.
+#[derive(Debug, Clone)]
+struct Written {
+    at: usize,
+    scope_stack: ScopeStack,
+    open_spans: isize,
+    /// What the deprecated `parse_html_for_line` adds after the line.
+    trailer: &'static str,
+}
+
+impl Page {
+    fn written(&self, trailer: &'static str) -> Written {
+        Written {
+            at: self.html.len(),
+            scope_stack: self.scope_stack.clone(),
+            open_spans: self.open_spans,
+            trailer,
+        }
+    }
+
+    /// Takes the page back to where `written` was taken.
+    fn rewind(&mut self, written: &Written) {
+        self.html.truncate(written.at);
+        self.scope_stack = written.scope_stack.clone();
+        self.open_spans = written.open_spans;
+    }
+
+    fn write(
+        &mut self,
+        line: &str,
+        ops: &[(usize, ScopeStackOp)],
+        trailer: &str,
+    ) -> Result<(), Error> {
+        let (formatted_line, delta) =
+            line_tokens_to_classed_spans(line, ops, self.style, &mut self.scope_stack)?;
+        self.open_spans += delta;
+        self.html.push_str(&formatted_line);
+        self.html.push_str(trailer);
+        Ok(())
+    }
 }
 
 impl<'a> ClassedHTMLGenerator<'a> {
@@ -75,17 +127,16 @@ impl<'a> ClassedHTMLGenerator<'a> {
         syntax_set: &'a SyntaxSet,
         style: ClassStyle,
     ) -> ClassedHTMLGenerator<'a> {
-        let parse_state = ParseState::new(syntax_reference);
-        let open_spans = 0;
-        let html = String::new();
-        let scope_stack = ScopeStack::new();
         ClassedHTMLGenerator {
             syntax_set,
-            open_spans,
-            parse_state,
-            scope_stack,
-            html,
-            style,
+            parse_state: ParseState::new(syntax_reference),
+            page: Page {
+                html: String::new(),
+                scope_stack: ScopeStack::new(),
+                open_spans: 0,
+                style,
+            },
+            held: Vec::new(),
         }
     }
 
@@ -94,16 +145,33 @@ impl<'a> ClassedHTMLGenerator<'a> {
     /// *Note:* This function requires `line` to include a newline at the end and
     /// also use of the `load_defaults_newlines` version of the syntaxes.
     pub fn parse_html_for_line_which_includes_newline(&mut self, line: &str) -> Result<(), Error> {
-        let parsed_line = self.parse_state.parse_line(line, self.syntax_set)?.ops;
-        let (formatted_line, delta) = line_tokens_to_classed_spans(
-            line,
-            parsed_line.as_slice(),
-            self.style,
-            &mut self.scope_stack,
-        )?;
-        self.open_spans += delta;
-        self.html.push_str(formatted_line.as_str());
+        self.write_line(line, "")
+    }
 
+    fn write_line(&mut self, line: &str, trailer: &'static str) -> Result<(), Error> {
+        let out = self.parse_state.parse_line(line, self.syntax_set)?;
+        if let Some(from) = take_corrections(&mut self.held, out.replayed) {
+            self.page.rewind(&self.held[from].before);
+            for held in &mut self.held[from..] {
+                held.before = self.page.written(held.before.trailer);
+                self.page
+                    .write(&held.text, &held.ops, held.before.trailer)?;
+            }
+        }
+        // Asked after the parse: the line a branch opens on is one it revises.
+        if self.parse_state.is_speculative() {
+            let before = self.page.written(trailer);
+            self.page.write(line, &out.ops, trailer)?;
+            self.held.push(Held {
+                number: self.parse_state.line_number(),
+                text: line.to_owned(),
+                before,
+                ops: out.ops,
+            });
+        } else {
+            self.held.clear();
+            self.page.write(line, &out.ops, trailer)?;
+        }
         Ok(())
     }
 
@@ -121,18 +189,17 @@ impl<'a> ClassedHTMLGenerator<'a> {
         note = "Please use `parse_html_for_line_which_includes_newline` instead"
     )]
     pub fn parse_html_for_line(&mut self, line: &str) {
-        self.parse_html_for_line_which_includes_newline(line)
-            .expect("Please use `parse_html_for_line_which_includes_newline` instead");
         // retain newline
-        self.html.push('\n');
+        self.write_line(line, "\n")
+            .expect("Please use `parse_html_for_line_which_includes_newline` instead");
     }
 
     /// Close all open `<span>` tags and return the finished HTML string
     pub fn finalize(mut self) -> String {
-        for _ in 0..self.open_spans {
-            self.html.push_str("</span>");
+        for _ in 0..self.page.open_spans {
+            self.page.html.push_str("</span>");
         }
-        self.html
+        self.page.html
     }
 }
 
@@ -756,5 +823,46 @@ fn main() {
         let css = css_for_theme_with_class_style(theme, ClassStyle::Spaced).unwrap();
         assert!(!css.contains(".c++"));
         assert!(css.contains(".c\\2b \\2b "));
+    }
+}
+
+#[cfg(all(test, feature = "yaml-load"))]
+mod revised_tests {
+    use super::*;
+    use crate::parsing::revised_line_set;
+
+    /// A line a `fail` takes back is written again, and the HTML is what
+    /// the syntax settled on: every span closed, none of the dropped reading.
+    #[test]
+    fn a_line_a_fail_takes_back_is_written_again() {
+        let ss = revised_line_set();
+        for deprecated in [false, true] {
+            let mut h = ClassedHTMLGenerator::new_with_class_style(
+                &ss.syntaxes()[0],
+                &ss,
+                ClassStyle::Spaced,
+            );
+            for line in ["TRY\n", "FAIL\n", "x\n"] {
+                if deprecated {
+                    #[allow(deprecated)]
+                    h.parse_html_for_line(line.trim_end());
+                } else {
+                    h.parse_html_for_line_which_includes_newline(line).unwrap();
+                }
+            }
+            let html = h.finalize();
+            assert!(html.contains("fallback content"), "{html}");
+            assert!(!html.contains("meta try"), "{html}");
+            assert_eq!(
+                html.matches("<span").count(),
+                html.matches("</span>").count(),
+                "{html}"
+            );
+            assert!(
+                html.starts_with("<span class=\"source revised\">"),
+                "{html}"
+            );
+            assert_eq!(html.matches("source revised").count(), 1, "{html}");
+        }
     }
 }

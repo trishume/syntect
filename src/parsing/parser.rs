@@ -57,6 +57,110 @@ pub enum ParsingError {
 /// the line it is for: [`ParseLineOutput::replayed`].
 pub(crate) type Replayed = Vec<(usize, Vec<(usize, ScopeStackOp)>)>;
 
+/// Output of [`ParseState::parse_line`].
+///
+/// `ops` contains the scope-stack operations for the current line, as before.
+/// `replayed` is non-empty only after a cross-line `fail` fires: it contains
+/// the corrected ops for each buffered line (in chronological order) so that
+/// callers who want full cross-line accuracy can re-apply them.
+///
+/// A caller that draws lines as they come keeps each line while
+/// [`ParseState::is_speculative`], with the state it was drawn from, and draws
+/// the lines `replayed` names again. [`HighlightLines`] and
+/// [`ClassedHTMLGenerator`] do.
+///
+/// [`HighlightLines`]: ../easy/struct.HighlightLines.html
+/// [`ClassedHTMLGenerator`]: ../html/struct.ClassedHTMLGenerator.html
+#[derive(Debug, Clone, Default)]
+pub struct ParseLineOutput {
+    /// Ops for the current line.
+    pub ops: Vec<(usize, ScopeStackOp)>,
+    /// Corrections to lines already handed back, each tagged with the 1-based
+    /// number of the line it replaces. Non-empty only when a cross-line `fail`
+    /// just resolved.
+    ///
+    /// Named rather than positional: a second cross-line fail on one
+    /// `parse_line` appends another run, so pairing the i-th entry with the
+    /// i-th buffered line put one line's ops on another's text (#655).
+    pub replayed: Vec<(usize, Vec<(usize, ScopeStackOp)>)>,
+    /// Warnings collected during parsing (e.g. branch point expiry).
+    pub warnings: Vec<String>,
+}
+
+/// A line handed back while a branch was open, kept with what the caller drew
+/// it from, so a correction to it can be drawn again.
+#[derive(Debug, Clone)]
+pub(crate) struct Held<S> {
+    /// The parse state's count for it, which is how `replayed` names it.
+    pub(crate) number: usize,
+    pub(crate) text: String,
+    /// What the caller draws from, as it stood before this line.
+    pub(crate) before: S,
+    pub(crate) ops: Vec<(usize, ScopeStackOp)>,
+}
+
+/// Puts each correction on the held line it names. Returns the index of the
+/// earliest one corrected, which is where drawing has to start again.
+pub(crate) fn take_corrections<S>(
+    held: &mut [Held<S>],
+    replayed: Vec<(usize, Vec<(usize, ScopeStackOp)>)>,
+) -> Option<usize> {
+    let mut earliest: Option<usize> = None;
+    for (number, ops) in replayed {
+        // A line from before the caller started holding cannot be drawn again.
+        if let Ok(at) = held.binary_search_by_key(&number, |line| line.number) {
+            held[at].ops = ops;
+            earliest = Some(earliest.map_or(at, |e| e.min(at)));
+        }
+    }
+    earliest
+}
+
+/// A set whose `TRY` opens a branch that a `FAIL` on the next line takes back:
+/// line 1 is first read inside `meta.try` and then as `fallback.content`.
+#[cfg(all(test, feature = "yaml-load"))]
+pub(crate) fn revised_line_set() -> SyntaxSet {
+    let syntax = crate::parsing::SyntaxDefinition::load_from_str(
+        r#"
+name: Revised
+scope: source.revised
+contexts:
+  main:
+    - match: '(?=TRY)'
+      branch_point: bp
+      branch: [try-ctx, fallback-ctx]
+    - match: '\w+'
+      scope: main.word
+  try-ctx:
+    - meta_scope: meta.try
+    - match: 'TRY'
+      scope: try.word
+    - match: '\n'
+    - match: 'FAIL'
+      fail: bp
+  fallback-ctx:
+    - match: '.*'
+      scope: fallback.content
+      pop: true
+"#,
+        true,
+        None,
+    )
+    .expect("#[cfg(test)]");
+    let mut builder = crate::parsing::SyntaxSetBuilder::new();
+    builder.add(syntax);
+    builder.build()
+}
+
+/// How often one zero-width escape may fire at the same byte
+/// of a line before the parser stops believing it.
+///
+/// See the field it bounds, [`ParseState::zero_width_escape_fires`]. High
+/// enough that a legitimate alt-cycle replay through the same offset — what
+/// Markdown's `$$ … $$` maths blocks do under an embedded-LaTeX branch fail —
+/// never reaches it.
+const ZERO_WIDTH_ESCAPE_FIRE_LIMIT: u32 = 100;
+
 /// Keeps the current parser state (the internal syntax interpreter stack) between lines of parsing.
 ///
 /// If you are parsing an entire file you create one of these at the start and use it
@@ -76,40 +180,6 @@ pub(crate) type Replayed = Vec<(usize, Vec<(usize, ScopeStackOp)>)>;
 /// It is not recommended that you try caching the first time you implement highlighting.
 ///
 /// [`HighlightState`]: ../highlighting/struct.HighlightState.html
-/// Output of [`ParseState::parse_line`].
-///
-/// `ops` contains the scope-stack operations for the current line, as before.
-/// `replayed` is non-empty only after a cross-line `fail` fires: it contains
-/// the corrected ops for each buffered line (in chronological order) so that
-/// callers who want full cross-line accuracy can re-apply them.
-///
-/// Callers that do not need cross-line accuracy can use `.ops` directly,
-/// which behaves identically to the old `Vec<(usize, ScopeStackOp)>` return.
-#[derive(Debug, Clone, Default)]
-pub struct ParseLineOutput {
-    /// Ops for the current line.
-    pub ops: Vec<(usize, ScopeStackOp)>,
-    /// Corrections to lines already handed back, each tagged with the 1-based
-    /// number of the line it replaces. Non-empty only when a cross-line `fail`
-    /// just resolved.
-    ///
-    /// Named rather than positional: a second cross-line fail on one
-    /// `parse_line` appends another run, so pairing the i-th entry with the
-    /// i-th buffered line put one line's ops on another's text (#655).
-    pub replayed: Vec<(usize, Vec<(usize, ScopeStackOp)>)>,
-    /// Warnings collected during parsing (e.g. branch point expiry).
-    pub warnings: Vec<String>,
-}
-
-/// How often one zero-width escape may fire at the same byte
-/// of a line before the parser stops believing it.
-///
-/// See the field it bounds, [`ParseState::zero_width_escape_fires`]. High
-/// enough that a legitimate alt-cycle replay through the same offset — what
-/// Markdown's `$$ … $$` maths blocks do under an embedded-LaTeX branch fail —
-/// never reaches it.
-const ZERO_WIDTH_ESCAPE_FIRE_LIMIT: u32 = 100;
-
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct ParseState {
     stack: Vec<StateLevel>,
@@ -1193,6 +1263,12 @@ impl ParseState {
     /// `false` and all ops emitted so far are final.
     pub fn is_speculative(&self) -> bool {
         !self.branch_points.is_empty()
+    }
+
+    /// How many lines this state has parsed: the number `replayed` gives the
+    /// last of them.
+    pub(crate) fn line_number(&self) -> usize {
+        self.line_number
     }
 
     /// Returns `true` when `self` and `other` will parse any further input into
