@@ -152,7 +152,8 @@ impl Prefilter {
     /// So is one whose prefixes and suffixes both include the empty string,
     /// which is every pattern that can match nothing.
     fn extract(pattern: &str) -> Option<Prefilter> {
-        use regex_syntax::hir::literal::{ExtractKind, Extractor};
+        use regex_syntax::hir::literal::{ExtractKind, Extractor, Seq};
+        use std::cell::OnceCell;
 
         fn parse(pattern: &str) -> Option<regex_syntax::hir::Hir> {
             regex_syntax::Parser::new().parse(pattern).ok()
@@ -191,43 +192,57 @@ impl Prefilter {
         // Oniguruma's `\G` matches where the search began, so moving the start moves it.
         let movable = !pattern.contains("\\G");
         let folds = regex_impl::FOLDS_TO_SEVERAL && ignores_case(pattern);
-        let found = |readings: &[Option<&str>], not_empty| {
-            readings
-                .iter()
-                .flatten()
-                .copied()
-                .filter_map(parse)
-                .find_map(|hir| {
-                    let extract = |kind| Extractor::new().kind(kind).extract(&hir);
-                    match Self::of(extract(ExtractKind::Prefix), End::Start, folds, not_empty) {
-                        Some(literals) => Some(Prefilter {
+        // Each reading is parsed, and its literals extracted, at most once:
+        // the pass for not-empty searches differs only in what `of` keeps.
+        let parsed: [OnceCell<Option<regex_syntax::hir::Hir>>; 5] = Default::default();
+        let prefixes: [OnceCell<Option<Seq>>; 5] = Default::default();
+        let suffixes: [OnceCell<Option<Seq>>; 5] = Default::default();
+        fn literals<'a>(
+            cell: &'a OnceCell<Option<Seq>>,
+            parsed: &OnceCell<Option<regex_syntax::hir::Hir>>,
+            reading: Option<&str>,
+            kind: ExtractKind,
+        ) -> Option<&'a Seq> {
+            cell.get_or_init(|| {
+                let hir = parsed.get_or_init(|| reading.and_then(parse));
+                hir.as_ref()
+                    .map(|hir| Extractor::new().kind(kind).extract(hir))
+            })
+            .as_ref()
+        }
+        let found = |indices: &[usize], not_empty| {
+            indices.iter().find_map(|&i| {
+                let prefix = literals(&prefixes[i], &parsed[i], readings[i], ExtractKind::Prefix)?;
+                match Self::of(prefix, End::Start, folds, not_empty) {
+                    Some(literals) => Some(Prefilter {
+                        literals,
+                        starts: movable,
+                        not_empty,
+                    }),
+                    None => {
+                        let suffix =
+                            literals(&suffixes[i], &parsed[i], readings[i], ExtractKind::Suffix)?;
+                        Self::of(suffix, End::Finish, folds, not_empty).map(|literals| Prefilter {
                             literals,
-                            starts: movable,
+                            starts: false,
                             not_empty,
-                        }),
-                        None => {
-                            Self::of(extract(ExtractKind::Suffix), End::Finish, folds, not_empty)
-                                .map(|literals| Prefilter {
-                                    literals,
-                                    starts: false,
-                                    not_empty,
-                                })
-                        }
+                        })
                     }
-                })
+                }
+            })
         };
         // Failing that, the same without the matches that are empty, which a
         // scope-only rule never asks for: Rust's `\b(?x: |Box|Option…)\b` is
         // filtered on its names. Not through `(?=X)`, where the empty match
         // is `X`'s and the pattern's may go on past it.
-        found(&readings, false).or_else(|| found(&[readings[0], readings[2], readings[4]], true))
+        found(&[0, 1, 2, 3, 4], false).or_else(|| found(&[0, 2, 4], true))
     }
 
     /// The searcher for `seq`, the literals at `end` of every match. Where
     /// the engine `folds` a character to several, each is first cut to what
     /// [`unfolded`] says a matching text has to hold.
     fn of(
-        seq: regex_syntax::hir::literal::Seq,
+        seq: &regex_syntax::hir::literal::Seq,
         end: End,
         folds: bool,
         not_empty: bool,
