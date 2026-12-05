@@ -1755,14 +1755,14 @@ impl SyntaxSetBuilder {
         // refused for a reason other than a missing parent. See the pass at
         // the end that gives them a `main`.
         let mut broken: HashSet<usize> = HashSet::new();
+        // Why a syntax's patterns did not compile after `extends`, and which
+        // syntaxes another one extends: told apart at the end, see there.
+        let mut uncompiled: Vec<(usize, String)> = Vec::new();
+        let mut extended: HashSet<usize> = HashSet::new();
         for (i, sd) in syntax_definitions.iter().enumerate() {
             if !sd.extends.is_empty() {
                 unresolved.insert(i);
             }
-        }
-
-        if unresolved.is_empty() {
-            return (syntax_definitions, warnings);
         }
 
         // How far away each syntax's variables were declared.
@@ -2080,18 +2080,43 @@ impl SyntaxSetBuilder {
                 if let Err(e) =
                     crate::parsing::yaml_load::re_resolve_all_regexes(child, &mut validated)
                 {
-                    warnings.push(format!(
-                        "failed to re-resolve regexes for '{}' after extends: {}",
-                        child.name, e
-                    ));
+                    uncompiled.push((child_idx, e.to_string()));
                     // Refused like any other bad regex, rather than kept with
                     // patterns nothing compiled (#564).
                     broken.insert(child_idx);
                 }
+                extended.extend(parent_indices.iter().copied());
 
                 syntax_roots.insert(child_idx, common_root);
                 unresolved.remove(&child_idx);
                 made_progress = true;
+            }
+        }
+
+        // A hidden syntax was loaded without its patterns compiled, like a
+        // child of `extends`; one that extends nothing is checked here, after
+        // every child has taken what it needs from it.
+        for (idx, syntax) in syntax_definitions.iter_mut().enumerate() {
+            if syntax.hidden && syntax.extends.is_empty() {
+                if let Err(e) =
+                    crate::parsing::yaml_load::re_resolve_all_regexes(syntax, &mut validated)
+                {
+                    uncompiled.push((idx, e.to_string()));
+                    broken.insert(idx);
+                }
+            }
+        }
+        // A hidden syntax that another one extends is a base, never meant to
+        // be parsed on its own: KDL2's names variables only its child defines
+        // (#607), and Sublime Text colours that child without a word about it
+        // (`hidden_base_child.probe`). Its own patterns failing is no news.
+        for (idx, error) in uncompiled {
+            let syntax = &syntax_definitions[idx];
+            if !(syntax.hidden && extended.contains(&idx)) {
+                warnings.push(format!(
+                    "failed to re-resolve regexes for '{}' after extends: {}",
+                    syntax.name, error
+                ));
             }
         }
 
@@ -3786,6 +3811,43 @@ contexts:
     /// It is a file a user writes: two lines extending a shipped `version: 2`
     /// syntax without repeating the version. Nothing in a curated package set
     /// can reach it.
+    /// A hidden base whose rule names a variable only its child defines does
+    /// not compile alone, and is not warned about: it is not meant to be used
+    /// alone, and its child colours (#607). A hidden syntax nothing extends,
+    /// with the same pattern, still is.
+    #[test]
+    fn a_hidden_base_that_needs_its_child_is_not_a_warning() {
+        let load = |yaml: &str| SyntaxDefinition::load_from_str(yaml, true, None).unwrap();
+        let base = "name: HiddenBase\nscope: source.hiddenbase\nhidden: true\ncontexts:\n  main:\n    - match: '({{letter}}+)'\n      captures:\n        1: keyword.foo.bar\n";
+        let child = "name: HiddenChild\nscope: source.hiddenchild\nextends: HiddenBase.sublime-syntax\nvariables:\n  letter: '[a-z]'\n";
+
+        let mut builder = SyntaxSetBuilder::new();
+        builder.add(load(base));
+        builder.add(load(child));
+        let ss = builder.build();
+        assert!(ss.warnings().is_empty(), "{:?}", ss.warnings());
+        let child = ss.find_syntax_by_name("HiddenChild").unwrap();
+        let ops = ParseState::new(child)
+            .parse_line("   xxx\n", &ss)
+            .unwrap()
+            .ops;
+        let keyword = Scope::new("keyword.foo.bar").unwrap();
+        assert!(
+            ops.iter()
+                .any(|(at, op)| *at == 3 && matches!(op, ScopeStackOp::Push(s) if *s == keyword)),
+            "{ops:?}"
+        );
+
+        let mut builder = SyntaxSetBuilder::new();
+        builder.add(load(base));
+        let alone = builder.build();
+        assert!(
+            alone.warnings().iter().any(|w| w.contains("'HiddenBase'")),
+            "{:?}",
+            alone.warnings()
+        );
+    }
+
     #[test]
     fn extends_refused_for_a_version_mismatch_still_parses() {
         let base = SyntaxDefinition::load_from_str(

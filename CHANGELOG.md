@@ -75,6 +75,7 @@
 - Scope selectors read `>`, Sublime Text's child operator: `meta.block > keyword` is a `keyword` directly inside a `meta.block` ([#647])
 - A selector path that can match a stack more than one way scores the deepest way, as Sublime Text does: `source string` on `source.html source.js string` counts `source.js`
 - A pattern that spells surrogate code points, which no text holds, loads with fancy-regex too: an item made only of them becomes `\p{Cs}`, and a range reaching into them stops at their edge ([#607])
+- A hidden syntax is loaded without compiling its patterns alone, as a child of `extends` is: a base naming variables only the syntax extending it defines loads, its child colours, and it is not warned about ([#607])
 
 ### Dependencies
 

@@ -78,8 +78,9 @@ pub(crate) struct ParserState<'a> {
     /// When true, `parse_regex` skips the `try_compile_regex` validation
     /// step. This is set for syntaxes that use `extends:`, because their
     /// regexes may reference variables from the parent that aren't available
-    /// yet at load time. The regexes will be re-validated by
-    /// `re_resolve_all_regexes` after `resolve_extends` merges variables.
+    /// yet at load time, and for hidden ones, which may be a base naming
+    /// variables only the syntax extending it defines (#607). The regexes will
+    /// be re-validated by `re_resolve_all_regexes` after `resolve_extends`.
     pub(crate) defer_regex_validation: bool,
     /// The patterns this load has already compiled: see [`validate_once`].
     pub(crate) validated: HashSet<String>,
@@ -145,6 +146,7 @@ impl SyntaxDefinition {
             }
         }
         let has_extends = get_key(h, "extends", Some).is_ok();
+        let hidden = get_key(h, "hidden", |x| x.as_bool()).unwrap_or(false);
         let empty_contexts = Hash::new();
         let contexts_hash = match get_key(h, "contexts", |x| x.as_hash()) {
             Ok(hash) => hash,
@@ -164,7 +166,7 @@ impl SyntaxDefinition {
             backref_regex: Regex::new(r"\\\d".into()),
             lines_include_newline,
             version,
-            defer_regex_validation: has_extends,
+            defer_regex_validation: has_extends || hidden,
             validated: HashSet::new(),
         };
 
@@ -222,7 +224,7 @@ impl SyntaxDefinition {
                     Ok::<_, ParseSyntaxError>(regex)
                 })
                 .transpose()?,
-            hidden: get_key(h, "hidden", |x| x.as_bool()).unwrap_or(false),
+            hidden,
             lines_include_newline: state.lines_include_newline,
             variables: state.variables,
             contexts,
