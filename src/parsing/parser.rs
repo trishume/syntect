@@ -612,9 +612,15 @@ impl Scratch {
     }
 }
 
+/// A clone goes on numbering from where this one is: a walk paused here and
+/// finished there files under a number this one handed out, and the clone must
+/// never hand it out again.
 impl Clone for Scratch {
     fn clone(&self) -> Self {
-        Scratch::default()
+        Scratch {
+            filings: Vec::new(),
+            walks: self.walks,
+        }
     }
 }
 
@@ -1892,6 +1898,7 @@ impl ParseState {
     /// The match is lent, not copied — out of the cache or out
     /// of `regions` — because only the one that turns out to be the best of
     /// the candidates is ever kept, and most lookups are cache hits.
+    #[allow(clippy::too_many_arguments)]
     fn search_with_end<'c>(
         &self,
         line: &str,
@@ -2016,6 +2023,7 @@ impl ParseState {
     /// Returns true if the stack was changed.
     /// For `Fail` operations, returns `Ok(true)` if backtracking was performed
     /// (caller should continue parsing from the rewound position).
+    #[allow(clippy::too_many_arguments)]
     fn exec_pattern<'a>(
         &mut self,
         line: &str,
@@ -2191,6 +2199,7 @@ impl ParseState {
             .any(|bp| bp.name == name && branch_point_is_live(bp, stack_len))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn handle_fail(
         &mut self,
         name: &str,
@@ -7692,6 +7701,53 @@ contexts:
             assert_eq!(format!("{kept:?}"), format!("{anew:?}"), "on {line:?}");
         }
         assert!(straight.is_equivalent_to(&fresh));
+    }
+
+    /// A clone taken while a line is paused finishes that line under the walk
+    /// number the original gave it. Its own walks must never reach that number
+    /// again: here the last line is where they would, and the `aaa` after the
+    /// `]` would be read from the cache as not on that line.
+    #[test]
+    fn a_line_finished_by_a_clone_is_not_read_back_later() {
+        let syntax_str = r#"
+name: PausedClone
+scope: source.paused
+contexts:
+  main:
+    - match: '\['
+      push: inner
+    - match: 'aaa'
+      scope: word.paused
+  inner:
+    - match: '\]'
+      pop: true
+    - match: 'q'
+"#;
+        let ss = link(SyntaxDefinition::load_from_str(syntax_str, true, None).unwrap());
+        // Long enough to pause in: the pause is asked every few tokens.
+        let long = format!("x[{}\n", "q".repeat(40));
+        let mut straight = ParseState::new(&ss.syntaxes()[0]);
+        let mut paused = ParseState::new(&ss.syntaxes()[0]);
+        for line in ["a\n", "b\n"] {
+            straight.parse_line(line, &ss).unwrap();
+            paused.parse_line(line, &ss).unwrap();
+        }
+        let wanted = straight.parse_line(&long, &ss).unwrap();
+        assert!(paused
+            .parse_line_pausable(&long, &ss, &mut || true)
+            .unwrap()
+            .is_none());
+        let mut clone = paused.clone();
+        let finished = clone
+            .parse_line_pausable(&long, &ss, &mut || false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(format!("{finished:?}"), format!("{wanted:?}"));
+        for line in ["q\n", "q\n", "]aaa\n"] {
+            let wanted = straight.parse_line(line, &ss).unwrap();
+            let got = clone.parse_line(line, &ss).unwrap();
+            assert_eq!(format!("{got:?}"), format!("{wanted:?}"), "on {line:?}");
+        }
     }
 
     #[test]

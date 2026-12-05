@@ -111,6 +111,8 @@ struct Prefilter {
     starts: bool,
 }
 
+// Boxing `One` made Murci's bench peak 2 MB higher (3c049e6); `Prefilter` is boxed whole instead.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 enum Literals {
     /// One required prefix: the common case, and the cheapest.
@@ -184,58 +186,140 @@ impl Prefilter {
         ];
         // Oniguruma's `\G` matches where the search began, so moving the start moves it.
         let movable = !pattern.contains("\\G");
-        let found = readings
-            .into_iter()
-            .flatten()
-            .filter_map(parse)
-            .find_map(|hir| {
-                let prefix = Self::of(Extractor::new().kind(ExtractKind::Prefix).extract(&hir));
-                match prefix {
-                    Some(literals) => Some(Prefilter {
-                        literals,
-                        starts: movable,
-                    }),
-                    None => Self::of(Extractor::new().kind(ExtractKind::Suffix).extract(&hir)).map(
-                        |literals| Prefilter {
+        let folds = regex_impl::FOLDS_TO_SEVERAL && ignores_case(pattern);
+        let found =
+            readings
+                .into_iter()
+                .flatten()
+                .filter_map(parse)
+                .find_map(|hir| {
+                    let extract = |kind| Extractor::new().kind(kind).extract(&hir);
+                    match Self::of(extract(ExtractKind::Prefix), End::Start, folds) {
+                        Some(literals) => Some(Prefilter {
                             literals,
-                            starts: false,
-                        },
-                    ),
-                }
-            });
+                            starts: movable,
+                        }),
+                        None => Self::of(extract(ExtractKind::Suffix), End::Finish, folds).map(
+                            |literals| Prefilter {
+                                literals,
+                                starts: false,
+                            },
+                        ),
+                    }
+                });
         found
     }
 
-    fn of(seq: regex_syntax::hir::literal::Seq) -> Option<Literals> {
-        let literals = seq.literals()?;
+    /// The searcher for `seq`, the literals at `end` of every match. Where
+    /// the engine `folds` a character to several, each is first cut to what
+    /// [`unfolded`] says a matching text has to hold.
+    fn of(seq: regex_syntax::hir::literal::Seq, end: End, folds: bool) -> Option<Literals> {
+        let mut literals: Vec<&[u8]> = seq
+            .literals()?
+            .iter()
+            .map(|literal| match folds {
+                true => unfolded(literal.as_bytes(), literal.is_exact(), end),
+                false => literal.as_bytes(),
+            })
+            .collect();
         // An empty literal is in everything and rules nothing out; one that
         // is long enough to be worth searching for is the point.
-        if literals.is_empty() || seq.min_literal_len().unwrap_or(0) == 0 {
+        if literals.is_empty() || literals.iter().any(|literal| literal.is_empty()) {
             return None;
         }
+        literals.sort_unstable();
+        literals.dedup();
         // A very wide alternation costs more to run than the searches it
         // saves. `(?i:...)` is what produces these: case folding turns four
         // letters into sixteen literals.
         if literals.len() > 64 {
             return None;
         }
-        if let [only] = literals {
-            let owned: Vec<u8> = only.as_bytes().to_vec();
+        if let [only] = literals[..] {
             return Some(Literals::One(
-                memchr::memmem::Finder::new(&owned).into_owned(),
+                memchr::memmem::Finder::new(only).into_owned(),
             ));
         }
         let mut packed = aho_corasick::packed::Config::new().builder();
-        if let Some(set) = packed.extend(literals.iter().map(|l| l.as_bytes())).build() {
+        if let Some(set) = packed.extend(&literals).build() {
             return Some(Literals::Packed(Box::new(set)));
         }
         // Leftmost, since the standard kind reports the match that ends first.
         let set = aho_corasick::AhoCorasick::builder()
             .match_kind(aho_corasick::MatchKind::LeftmostFirst)
-            .build(literals.iter().map(|l| l.as_bytes()))
+            .build(&literals)
             .ok()?;
         Some(Literals::Any(Box::new(set)))
     }
+}
+
+/// Which end of a match a prefilter's literals are at.
+#[derive(Clone, Copy)]
+enum End {
+    Start,
+    Finish,
+}
+
+/// What of `literal` a text matching it has to hold, where the engine ignoring
+/// case matches one character against several: Oniguruma's `(?i)ss` matches
+/// `ß`, and `ff`, `fi`, `fl` and `st` their ligatures, which hold none of
+/// those letters. `regex-syntax` folds one character to one.
+///
+/// The folds that come out as plain ASCII are those pairs; every other one
+/// holds a non-ASCII character, with at most an ASCII letter beside it (`ŉ` is
+/// `ʼn`). So a prefix is cut before the first pair, or before the first
+/// non-ASCII byte and the letter in front of it, and a suffix after the last
+/// of either and the letter behind it. A literal `regex-syntax` cut short may
+/// run on into a pair, so where nothing was cut here it loses the letter at
+/// its open end if that letter can be half of one.
+fn unfolded(literal: &[u8], exact: bool, end: End) -> &[u8] {
+    let lower = |at: usize| literal.get(at).map(u8::to_ascii_lowercase);
+    let pair = |at: usize| {
+        matches!(
+            (lower(at), lower(at + 1)),
+            (Some(b's'), Some(b's' | b't')) | (Some(b'f'), Some(b'f' | b'i' | b'l'))
+        )
+    };
+    let foreign = |at: usize| literal.get(at).is_some_and(|b| !b.is_ascii());
+    let len = literal.len();
+    match end {
+        End::Start => {
+            let cut = (0..len).find(|&at| pair(at) || foreign(at) || foreign(at + 1));
+            match cut {
+                Some(cut) => &literal[..cut],
+                None if !exact && literal.last().is_some_and(|b| b"sfSF".contains(b)) => {
+                    &literal[..len - 1]
+                }
+                None => literal,
+            }
+        }
+        End::Finish => {
+            let behind = |at: usize| at.checked_sub(1);
+            let cut = (0..len).rev().find(|&at| {
+                behind(at).is_some_and(|before| pair(before) || foreign(before)) || foreign(at)
+            });
+            match cut {
+                Some(cut) => &literal[cut + 1..],
+                None if !exact && literal.first().is_some_and(|b| b"stfilSTFIL".contains(b)) => {
+                    &literal[1..]
+                }
+                None => literal,
+            }
+        }
+    }
+}
+
+/// Whether `pattern` turns on ignoring case anywhere, as `(?i)` or `(?i:…)`.
+fn ignores_case(pattern: &str) -> bool {
+    structure(pattern).into_iter().any(|(at, c)| {
+        c == b'('
+            && pattern[at..].strip_prefix("(?").is_some_and(|flags| {
+                flags
+                    .bytes()
+                    .take_while(u8::is_ascii_alphabetic)
+                    .any(|c| c == b'i')
+            })
+    })
 }
 
 /// What is inside a leading `(?=…)`, if the pattern opens
@@ -777,6 +861,11 @@ impl Default for Region {
     }
 }
 
+// With both engines on, Oniguruma is the one searched with, and fancy-regex is
+// built for nothing: the `regex_impl` below says so.
+#[cfg(all(feature = "regex-fancy", feature = "regex-onig"))]
+use fancy_regex as _;
+
 #[cfg(feature = "regex-onig")]
 mod regex_impl {
     pub use onig::Region;
@@ -787,6 +876,9 @@ mod regex_impl {
     pub struct Regex {
         regex: onig::Regex,
     }
+
+    /// `(?i)ss` matches `ß`: see `unfolded`.
+    pub const FOLDS_TO_SEVERAL: bool = true;
 
     pub fn new_region() -> Region {
         Region::with_capacity(8)
@@ -864,6 +956,9 @@ mod regex_impl {
     pub struct Region {
         positions: Vec<Option<(usize, usize)>>,
     }
+
+    /// The `regex` crate folds one character to one.
+    pub const FOLDS_TO_SEVERAL: bool = false;
 
     pub fn new_region() -> Region {
         Region {
@@ -1059,6 +1154,60 @@ mod tests {
         ] {
             assert_eq!(widened(pattern).as_deref(), reading, "{pattern}");
         }
+    }
+
+    #[test]
+    fn a_character_the_engine_folds_to_several_is_not_filtered_away() {
+        for (pattern, text) in [
+            ("(?i)ss", "ß"),
+            ("(?i)ff", "ﬀ"),
+            ("(?i)st", "ﬆ"),
+            ("(?i)ffi", "ﬃ"),
+            ("(?i)(?:foo|bass)", "baß"),
+            ("(?i)xclass\\b", "a xclaß"),
+            ("(?i)\\bfirst", "ﬁrst"),
+            ("(?i)ab\u{2bc}n", "abŉ"),
+            ("(?i)\u{2bc}nab", "ŉab"),
+            ("(?i:I\u{307})x", "İx"),
+            ("(?i)ß", "SS"),
+        ] {
+            let regex = Regex::new(pattern.to_string());
+            let engine = regex.regex().search(text, 0, text.len(), None);
+            assert_eq!(
+                regex.search(text, 0, text.len(), None, true),
+                engine,
+                "{pattern} in {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_literal_keeps_what_no_fold_can_hold() {
+        for (literal, exact, end, kept) in [
+            ("select", true, End::Start, "select"),
+            ("select", false, End::Start, "select"),
+            ("class", true, End::Start, "cla"),
+            ("class", true, End::Finish, ""),
+            ("glass_x", true, End::Finish, "_x"),
+            ("stuff", true, End::Start, ""),
+            ("ifs", false, End::Start, "if"),
+            ("lid", false, End::Finish, "id"),
+            ("abé", true, End::Start, "a"),
+            ("éab", true, End::Finish, "b"),
+        ] {
+            let got = unfolded(literal.as_bytes(), exact, end);
+            assert_eq!(got, kept.as_bytes(), "{literal}");
+        }
+        // A word without a pair keeps its prefilter.
+        for pattern in [
+            "(?i)\\bwhere\\b",
+            "(?i)\\bkey\\b",
+            "(?i)\\b(?:begin|end)\\b",
+        ] {
+            assert!(Regex::new(pattern.into()).has_prefilter(), "{pattern}");
+        }
+        let first = Regex::new("(?i)\\bfirst\\b".into());
+        assert_eq!(first.has_prefilter(), !regex_impl::FOLDS_TO_SEVERAL);
     }
 
     #[test]

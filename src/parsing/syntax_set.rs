@@ -734,11 +734,18 @@ impl SyntaxSet {
             ..
         } = self;
 
+        // The newline mode the set was built in, which a child added with
+        // `add` is resolved in too. Any syntax says it; one whose bytes do not
+        // read says so itself when the build or a parse reaches it.
+        let lines_include_newline = syntaxes
+            .iter()
+            .find_map(|syntax| syntax.head().ok())
+            .is_some_and(|head| head.lines_include_newline);
         SyntaxSetBuilder {
             syntaxes: Vec::new(),
             path_syntaxes,
             warnings: Vec::new(),
-            lines_include_newline: false,
+            lines_include_newline,
             built: syntaxes,
             materialized: OnceLock::new(),
             #[cfg(feature = "metadata")]
@@ -897,9 +904,14 @@ impl SyntaxReference {
     /// The syntax's `variables`, its parents' merged in, read from its packed
     /// contexts each time: a syntax unpacked keeps them only to make its patterns.
     pub fn variables(&self) -> Result<HashMap<String, String>, ParsingError> {
+        Ok(self.head()?.variables)
+    }
+
+    /// What is packed ahead of the contexts, read from the packed bytes.
+    fn head(&self) -> Result<Head, ParsingError> {
         let plain = crate::dumps::decompress(&self.serialized_lazy_contexts)
             .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))?;
-        Ok(Layout::of(&plain)?.head.variables)
+        Ok(Layout::of(&plain)?.head)
     }
 
     /// The context a parse with this syntax starts in.
@@ -913,7 +925,7 @@ impl SyntaxReference {
     }
 
     /// Every context by name, read from the packed contexts.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "yaml-load"))]
     pub(crate) fn context_ids(&self) -> Result<HashMap<String, ContextId>, ParsingError> {
         let plain = crate::dumps::decompress(&self.serialized_lazy_contexts)
             .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))?;
@@ -1412,10 +1424,16 @@ impl SyntaxSetBuilder {
         let open = Self::to_open(&built, &syntax_definitions, &path_syntaxes);
         let mut before: Vec<Option<Before>> = Vec::with_capacity(syntax_definitions.len());
         for ((index, syntax), open) in built.into_iter().enumerate().zip(open) {
-            let unpacked = if open {
-                syntax.definition(index).ok()
-            } else {
-                None
+            let unpacked = match open.then(|| syntax.definition(index)) {
+                Some(Ok(unpacked)) => Some(unpacked),
+                Some(Err(err)) => {
+                    warnings.push(format!(
+                        "{} keeps the links it had: it could not be unpacked to link it again: {err}",
+                        syntax.name
+                    ));
+                    None
+                }
+                None => None,
             };
             before.push(Some(match unpacked {
                 Some((definition, plain)) => {
@@ -2094,7 +2112,7 @@ impl SyntaxSetBuilder {
         // `unresolved` and carry on, so it reached the set with whatever
         // contexts it declared itself — which for a definition that is
         // *nothing but* an `extends` is none at all, no `main` and no
-        // `__start`. `ParseState::new` indexes `context_ids()["__start"]`, so
+        // `__start`. `ParseState::new` indexed `context_ids()["__start"]`, so
         // the first line of the first file that resolved to it took the
         // process down.
         //
@@ -2733,6 +2751,52 @@ contexts:
             "{scopes}"
         );
         assert!(scopes_of(&merged, "Base", "a\n").contains("a.base"));
+    }
+
+    /// A child added to a set built for lines that end in a newline is
+    /// resolved for them too: its `\n` is not made a `$`, which would end the
+    /// match before the newline.
+    #[cfg(feature = "yaml-load")]
+    #[test]
+    fn a_child_added_to_a_built_set_is_resolved_in_its_newline_mode() {
+        let mut builder = SyntaxSetBuilder::new();
+        // What `add_from_folder` records when it reads definitions.
+        builder.lines_include_newline = true;
+        builder.add(definition(PLAIN));
+        builder.add(definition(
+            "name: Base\nscope: source.base\ncontexts:\n  main:\n    - include: things\n  things: []\n",
+        ));
+        let mut builder = builder.build().into_builder();
+        assert!(builder.lines_include_newline);
+        builder.add(definition(
+            "name: Child\nscope: source.child\nextends: Base.sublime-syntax\ncontexts:\n  things:\n    - match: 'a\\n'\n      scope: a.child\n",
+        ));
+        let merged = builder.build();
+        let scopes = scopes_of(&merged, "Child", "a\n");
+        assert!(scopes.contains("(2, Pop(1))"), "{scopes}");
+    }
+
+    /// A syntax a merge has to link again but cannot unpack keeps its old
+    /// links, and the set says so.
+    #[test]
+    fn a_syntax_a_merge_cannot_unpack_is_a_warning() {
+        let mut builder = SyntaxSetBuilder::new();
+        for yaml in [PLAIN, HOST] {
+            builder.add(definition(yaml));
+        }
+        let mut set = builder.build();
+        set.syntaxes[1].serialized_lazy_contexts = b"not-a-dump".to_vec();
+        let mut builder = set.into_builder();
+        builder.add(definition(GUEST));
+        let merged = builder.build();
+        assert!(
+            merged
+                .warnings()
+                .iter()
+                .any(|warning| warning.starts_with("Host keeps")),
+            "{:?}",
+            merged.warnings()
+        );
     }
 
     #[test]
