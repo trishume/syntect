@@ -293,8 +293,9 @@ fn default_syntax_version() -> u32 {
 /// the pattern itself holds an empty string until it is unpacked. A definition repeats its variables' text in pattern after
 /// pattern, so this is about a tenth of a set's packed contexts (#541).
 ///
-/// The packed bytes are this header's length, as a little-endian `u32`, the
-/// header, each context as a [`PackedContext`] in index order, and a [`Tail`].
+/// The packed bytes are each context as a [`PackedContext`] in index order, a
+/// [`Tail`], the header, and its length as a little-endian `u32`. The contexts
+/// come first so that opening a syntax keeps them by cutting the rest off.
 #[derive(Serialize, Deserialize)]
 struct Head {
     /// Packed with the patterns, which are their only reader: a syntax never
@@ -337,13 +338,14 @@ struct Layout<'a> {
 impl<'a> Layout<'a> {
     fn of(plain: &'a [u8]) -> Result<Layout<'a>, ParsingError> {
         let corrupt = |err: String| ParsingError::CorruptLazyContexts(err);
-        let head_len = plain
-            .first_chunk::<4>()
-            .map(|len| u32::from_le_bytes(*len) as usize)
+        let (rest, head_len) = plain
+            .split_last_chunk::<4>()
             .ok_or_else(|| corrupt("no header length".into()))?;
-        let head_bytes = plain
-            .get(4..4 + head_len)
-            .ok_or_else(|| corrupt("a header past the end".into()))?;
+        let head_at = rest
+            .len()
+            .checked_sub(u32::from_le_bytes(*head_len) as usize)
+            .ok_or_else(|| corrupt("a header past the start".into()))?;
+        let (rest, head_bytes) = rest.split_at(head_at);
         let head: Head = crate::dumps::from_uncompressed_data(head_bytes)
             .map_err(|err| corrupt(err.to_string()))?;
         let mut bounds = Vec::with_capacity(head.lengths.len() + 1);
@@ -355,7 +357,6 @@ impl<'a> Layout<'a> {
                 .ok_or_else(|| corrupt("contexts past the end".into()))?;
             bounds.push(at);
         }
-        let rest = &plain[4 + head_len..];
         if at as usize > rest.len() {
             return Err(corrupt("contexts past the end".into()));
         }
@@ -1088,18 +1089,18 @@ impl LazyContexts {
         });
         let tail = crate::dumps::plain_binary(&Tail { names, written });
         let head_len = u32::try_from(head.len()).expect("a header packs to under 4 GiB");
-        let mut plain = Vec::with_capacity(4 + head.len() + packed.len() + tail.len());
-        plain.extend_from_slice(&head_len.to_le_bytes());
-        plain.extend_from_slice(&head);
-        plain.extend_from_slice(&packed);
+        let mut plain = packed;
+        plain.reserve_exact(tail.len() + head.len() + 4);
         plain.extend_from_slice(&tail);
+        plain.extend_from_slice(&head);
+        plain.extend_from_slice(&head_len.to_le_bytes());
         plain
     }
 
     /// Decompresses what [`pack`](Self::pack) made and reads its header,
     /// leaving every context packed.
     fn open(data: &[u8]) -> Result<LazyContexts, ParsingError> {
-        let plain = crate::dumps::decompress(data)
+        let mut plain = crate::dumps::decompress(data)
             .map_err(|err| ParsingError::CorruptLazyContexts(err.to_string()))?;
         let Layout {
             head,
@@ -1107,13 +1108,16 @@ impl LazyContexts {
             contexts,
             ..
         } = Layout::of(&plain)?;
+        // In front, so they are kept in place rather than copied out.
+        let contexts = contexts.len();
+        plain.truncate(contexts);
         let left = head.lengths.len();
         Ok(LazyContexts {
             start: head.start,
             file_main: head.file_main,
             contexts: (0..left).map(|_| OnceLock::new()).collect(),
             pending: Mutex::new((left > 0).then(|| Pending {
-                packed: contexts.into(),
+                packed: plain.into_boxed_slice(),
                 bounds: bounds.into_boxed_slice(),
                 left,
                 expanded: crate::parsing::rewrite::Expanded::new(head.variables),
@@ -5419,7 +5423,7 @@ contexts:
             let mut plain =
                 crate::dumps::decompress(&ss.syntaxes[0].serialized_lazy_contexts).unwrap();
             let layout = Layout::of(&plain).unwrap();
-            let at = plain.len() - layout.tail.len() - layout.contexts.len();
+            let at = layout.contexts.as_ptr() as usize - plain.as_ptr() as usize;
             let bytes = at + layout.bounds[other] as usize..at + layout.bounds[other + 1] as usize;
             plain[bytes].fill(0xff);
             ss.syntaxes[0].serialized_lazy_contexts = Cow::Owned(crate::dumps::compress(&plain));

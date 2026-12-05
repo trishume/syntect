@@ -72,10 +72,12 @@ pub(crate) fn plain_binary<T: Serialize>(o: &T) -> Vec<u8> {
     v
 }
 
-/// What [`dump_binary`] makes of the bytes [`plain_binary`] gave.
+/// A syntax's packed contexts compressed, behind their length, so that
+/// [`decompress`] makes a buffer of exactly that size and never grows one.
 #[cfg(feature = "dump-create")]
 pub(crate) fn compress(plain: &[u8]) -> Vec<u8> {
-    let mut compressed = Vec::new();
+    let len = u32::try_from(plain.len()).expect("packed contexts are under 4 GiB");
+    let mut compressed = len.to_le_bytes().to_vec();
     compress_to(plain, &mut compressed).expect("writing to a Vec cannot fail");
     compressed
 }
@@ -92,11 +94,20 @@ fn compress_to<W: Write>(plain: &[u8], output: W) -> Result<(), DumpError> {
     Ok(())
 }
 
-/// The bytes [`from_reader`] decompresses before it deserializes them.
+/// What [`compress`] made, decompressed.
 #[cfg(feature = "dump-load")]
 pub(crate) fn decompress(data: &[u8]) -> Result<Vec<u8>, DumpError> {
-    let mut plain = Vec::new();
-    std::io::Read::read_to_end(&mut ZlibDecoder::new(data), &mut plain)?;
+    let damaged = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, why);
+    let (len, stream) = data
+        .split_first_chunk::<4>()
+        .ok_or_else(|| damaged("no length"))?;
+    let len = u32::from_le_bytes(*len) as usize;
+    // Deflate expands at most 1032 to 1, so a damaged length cannot reserve more.
+    let mut plain = Vec::with_capacity(len.min(stream.len().saturating_mul(1032)));
+    std::io::Read::read_to_end(&mut ZlibDecoder::new(stream), &mut plain)?;
+    if plain.len() != len {
+        return Err(damaged("not the length it was packed with").into());
+    }
     Ok(plain)
 }
 
