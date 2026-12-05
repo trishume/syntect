@@ -121,6 +121,7 @@ fn expand(
 fn finish(regex: String, lines_include_newline: bool) -> String {
     let regex = replace_posix_char_classes(regex);
     let regex = replace_octal_escapes(regex);
+    let regex = replace_surrogates(regex);
     let regex = tidy_regex(regex);
     if lines_include_newline {
         regex_for_newlines(regex)
@@ -445,6 +446,111 @@ pub(crate) fn replace_octal_escapes(regex: String) -> String {
     out
 }
 
+/// Surrogate code points, which no text holds, in a form both engines read.
+///
+/// Oniguruma takes `\x{D800}` and matches nothing with it; fancy-regex refuses
+/// the whole pattern, which cost it KDL's definitions (#607). So an item made
+/// only of surrogates becomes `\p{Cs}` — the surrogates, which match nothing
+/// on either engine — and a range reaching into them stops at their edge.
+pub(crate) fn replace_surrogates(regex: String) -> String {
+    if !regex.contains("\\x{") && !regex.contains("\\u") {
+        return regex;
+    }
+    let bytes = regex.as_bytes();
+    let mut out = String::with_capacity(regex.len());
+    let mut copied = 0;
+    let mut at = 0;
+    let mut depth = 0usize;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' => {
+                let Some((code_point, len)) = code_point_escape(&regex[at..]) else {
+                    // Some other escape, `\\` included: skipped whole.
+                    at += 2;
+                    continue;
+                };
+                let in_class = depth > 0;
+                // The end of a range whose start is written plainly: left alone.
+                if in_class && at > 0 && bytes[at - 1] == b'-' {
+                    at += len;
+                    continue;
+                }
+                let range_end = match (in_class, bytes.get(at + len)) {
+                    (true, Some(b'-')) => class_atom(&regex[at + len + 1..])
+                        .map(|(end, end_len)| (end, at + len + 1 + end_len)),
+                    _ => None,
+                };
+                let (replacement, upto) = match range_end {
+                    Some((end, upto)) => (range_without_surrogates(code_point, end), upto),
+                    None => (
+                        is_surrogate(code_point).then(|| "\\p{Cs}".to_owned()),
+                        at + len,
+                    ),
+                };
+                if let Some(replacement) = replacement {
+                    out.push_str(&regex[copied..at]);
+                    out.push_str(&replacement);
+                    copied = upto;
+                }
+                at = upto;
+            }
+            b'[' => {
+                depth += 1;
+                at += 1;
+            }
+            b']' if depth > 0 => {
+                depth -= 1;
+                at += 1;
+            }
+            _ => at += 1,
+        }
+    }
+    out.push_str(&regex[copied..]);
+    out
+}
+
+fn is_surrogate(code_point: u32) -> bool {
+    (0xD800..=0xDFFF).contains(&code_point)
+}
+
+/// `lo-hi` with the surrogates taken out, or `None` where it holds none.
+fn range_without_surrogates(lo: u32, hi: u32) -> Option<String> {
+    if !is_surrogate(lo) && !is_surrogate(hi) {
+        return None;
+    }
+    let lo = if is_surrogate(lo) { 0xE000 } else { lo };
+    let hi = if is_surrogate(hi) { 0xD7FF } else { hi };
+    Some(match lo <= hi {
+        true => format!("\\x{{{lo:x}}}-\\x{{{hi:x}}}"),
+        false => "\\p{Cs}".to_owned(),
+    })
+}
+
+/// `\x{…}` or `\uHHHH` at the start of `s`: the code point, and how long it is written.
+fn code_point_escape(s: &str) -> Option<(u32, usize)> {
+    let (digits, len) = if let Some(rest) = s.strip_prefix("\\x{") {
+        let digits = rest.find('}')?;
+        (&rest[..digits], 3 + digits + 1)
+    } else {
+        let rest = s.strip_prefix("\\u")?;
+        (rest.get(..4)?, 6)
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((u32::from_str_radix(digits, 16).ok()?, len))
+}
+
+/// The code point a class item at the start of `s` stands for, if it is one
+/// character, and how long it is written.
+fn class_atom(s: &str) -> Option<(u32, usize)> {
+    if s.starts_with('\\') {
+        return code_point_escape(s);
+    }
+    let c = s.chars().next().filter(|&c| c != ']')?;
+    Some((u32::from(c), c.len_utf8()))
+}
+
 /// In fancy-regex, POSIX character classes only match ASCII characters.
 ///
 /// Sublime's syntaxes expect them to match Unicode characters as well, so transform them to
@@ -697,6 +803,52 @@ mod tests {
                 from = whole.1;
             }
             assert_eq!(found, expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_surrogate_means_to_both_engines_what_it_meant_to_oniguruma() {
+        let surrogate_free = ["a", "\u{d7ff}", "\u{e000}", "\u{feff}", "\u{10ffff}"];
+        for (pattern, rewritten) in [
+            (r"\x{D800}", r"\p{Cs}"),
+            (r"[\x{D800}-\x{DBFF}]", r"[\p{Cs}]"),
+            (r"[\x{0}-\x{DBFF}]", r"[\x{0}-\x{d7ff}]"),
+            (r"[\uDC00-\uFFFF]", r"[\x{e000}-\x{ffff}]"),
+            (r"[a\x{DFFF}]", r"[a\p{Cs}]"),
+            (r"[a-\x{DBFF}]", r"[a-\x{DBFF}]"),
+            (r"\\x{D800}", r"\\x{D800}"),
+            (
+                r"[\x{0000}-\x{D7FF}\x{E000}-\x{10FFFF}]",
+                r"[\x{0000}-\x{D7FF}\x{E000}-\x{10FFFF}]",
+            ),
+            // KDL2's, which fancy-regex refused whole.
+            (
+                r"[[\x{FEFF}][\x{0000}-\x{0008}][[\x{D800}-\x{DBFF}][\x{DC00}-\x{DFFF}]]]",
+                r"[[\x{FEFF}][\x{0000}-\x{0008}][[\p{Cs}][\p{Cs}]]]",
+            ),
+        ] {
+            assert_eq!(replace_surrogates(pattern.into()), rewritten, "{pattern}");
+        }
+        // What the rewritten patterns match, on whichever engine this is.
+        for (pattern, matching) in [
+            (r"\x{D800}", &[][..]),
+            (r"[\x{D800}-\x{DBFF}]", &[][..]),
+            (r"[\x{0}-\x{DBFF}]", &["a", "\u{d7ff}"][..]),
+            (r"[\uDC00-\uFFFF]", &["\u{e000}", "\u{feff}"][..]),
+            (r"[a\x{DFFF}]", &["a"][..]),
+            (
+                r"[[\x{FEFF}][\x{0000}-\x{0008}][[\x{D800}-\x{DBFF}][\x{DC00}-\x{DFFF}]]]",
+                &["\u{feff}"][..],
+            ),
+        ] {
+            let regex = Regex::new(replace_surrogates(pattern.into()));
+            for text in surrogate_free {
+                assert_eq!(
+                    regex.search(text, 0, text.len(), None, true),
+                    matching.contains(&text),
+                    "{pattern} on {text:?}"
+                );
+            }
         }
     }
 
