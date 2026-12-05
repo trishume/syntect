@@ -816,11 +816,11 @@ impl SyntaxSet {
     /// the last is unpacked, the syntax also holds its packed contexts
     /// decompressed. Call this once the first colours are up — from another
     /// thread, if need be — to trade the rest of the unpacking for that memory.
-    /// An index past the end does nothing.
+    /// An index past the end, or a syntax already unpacked whole, does nothing.
     pub fn materialize(&self, index: usize) -> Result<(), ParsingError> {
         match self.syntaxes.get(index) {
-            Some(syntax) => syntax.contexts().map(drop),
-            None => Ok(()),
+            Some(syntax) if !syntax.is_unpacked() => syntax.contexts().map(drop),
+            _ => Ok(()),
         }
     }
 
@@ -937,6 +937,16 @@ impl SyntaxReference {
                 None => lazy.unpack_context(index),
             })
             .collect()
+    }
+
+    /// Every context unpacked, so nothing packed is left to let go of.
+    fn is_unpacked(&self) -> bool {
+        self.lazy_contexts.get().is_some_and(|lazy| {
+            lazy.pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none()
+        })
     }
 
     #[inline(always)]
@@ -5276,6 +5286,8 @@ contexts:
             lazy.pending.lock().unwrap().is_none(),
             "the packed bytes let go"
         );
+        assert!(whole_set.syntaxes()[0].is_unpacked() && !syntax.is_unpacked());
+        whole_set.materialize(0).unwrap();
         let mut other = ParseState::new(&whole_set.syntaxes()[0]);
         other.parse_line("abc\n", &whole_set).unwrap();
         let expected = other.parse_line("\"abc\" def\n", &whole_set).unwrap().ops;
