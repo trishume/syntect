@@ -265,43 +265,60 @@ enum End {
 /// `ß`, and `ff`, `fi`, `fl` and `st` their ligatures, which hold none of
 /// those letters. `regex-syntax` folds one character to one.
 ///
-/// The folds that come out as plain ASCII are those pairs; every other one
-/// holds a non-ASCII character, with at most an ASCII letter beside it (`ŉ` is
-/// `ʼn`). So a prefix is cut before the first pair, or before the first
-/// non-ASCII byte and the letter in front of it, and a suffix after the last
-/// of either and the letter behind it. A literal `regex-syntax` cut short may
-/// run on into a pair, so where nothing was cut here it loses the letter at
-/// its open end if that letter can be half of one.
+/// The folds that come out as plain letters are those pairs; every other one
+/// holds a character that is not, with at most a letter beside it (`ŉ` is
+/// `ʼn`). So a prefix is cut before the first pair, or before the first such
+/// character and the letter in front of it, and a suffix after the last of
+/// either and the letter behind it. `ſ` and the Kelvin sign are the letters
+/// `s` and `k` here, as they are to both. A literal `regex-syntax` cut short
+/// may run on into a pair, so where nothing was cut here it loses the letter
+/// at its open end if that letter can be half of one.
 fn unfolded(literal: &[u8], exact: bool, end: End) -> &[u8] {
-    let lower = |at: usize| literal.get(at).map(u8::to_ascii_lowercase);
-    let pair = |at: usize| {
+    // Each character as its byte range and the ASCII letter it folds to, if any.
+    let mut letters = Vec::with_capacity(literal.len());
+    let mut at = 0;
+    while at < literal.len() {
+        let rest = &literal[at..];
+        let (len, letter) = if rest.starts_with("ſ".as_bytes()) {
+            (2, Some(b's'))
+        } else if rest.starts_with("\u{212a}".as_bytes()) {
+            (3, Some(b'k'))
+        } else {
+            (1, rest[0].is_ascii().then(|| rest[0].to_ascii_lowercase()))
+        };
+        letters.push((at, at + len, letter));
+        at += len;
+    }
+    let letter = |index: usize| letters.get(index).and_then(|&(_, _, letter)| letter);
+    let foreign = |index: usize| index < letters.len() && letter(index).is_none();
+    let pair = |index: usize| {
         matches!(
-            (lower(at), lower(at + 1)),
+            (letter(index), letter(index + 1)),
             (Some(b's'), Some(b's' | b't')) | (Some(b'f'), Some(b'f' | b'i' | b'l'))
         )
     };
-    let foreign = |at: usize| literal.get(at).is_some_and(|b| !b.is_ascii());
-    let len = literal.len();
+    let count = letters.len();
     match end {
         End::Start => {
-            let cut = (0..len).find(|&at| pair(at) || foreign(at) || foreign(at + 1));
+            let cut = (0..count).find(|&index| pair(index) || foreign(index) || foreign(index + 1));
             match cut {
-                Some(cut) => &literal[..cut],
-                None if !exact && literal.last().is_some_and(|b| b"sfSF".contains(b)) => {
-                    &literal[..len - 1]
+                Some(index) => &literal[..letters[index].0],
+                None if !exact && matches!(letter(count.wrapping_sub(1)), Some(b's' | b'f')) => {
+                    &literal[..letters[count - 1].0]
                 }
                 None => literal,
             }
         }
         End::Finish => {
-            let behind = |at: usize| at.checked_sub(1);
-            let cut = (0..len).rev().find(|&at| {
-                behind(at).is_some_and(|before| pair(before) || foreign(before)) || foreign(at)
+            let behind = |index: usize| index.checked_sub(1);
+            let cut = (0..count).rev().find(|&index| {
+                behind(index).is_some_and(|before| pair(before) || foreign(before))
+                    || foreign(index)
             });
             match cut {
-                Some(cut) => &literal[cut + 1..],
-                None if !exact && literal.first().is_some_and(|b| b"stfilSTFIL".contains(b)) => {
-                    &literal[1..]
+                Some(index) => &literal[letters[index].1..],
+                None if !exact && matches!(letter(0), Some(b's' | b't' | b'f' | b'i' | b'l')) => {
+                    &literal[letters[0].1..]
                 }
                 None => literal,
             }
@@ -1170,6 +1187,8 @@ mod tests {
             ("(?i)\u{2bc}nab", "ŉab"),
             ("(?i:I\u{307})x", "İx"),
             ("(?i)ß", "SS"),
+            ("(?i)ſt", "ﬅ"),
+            ("(?i)\\bselect", "ſelect"),
         ] {
             let regex = Regex::new(pattern.to_string());
             let engine = regex.regex().search(text, 0, text.len(), None);
@@ -1194,6 +1213,9 @@ mod tests {
             ("lid", false, End::Finish, "id"),
             ("abé", true, End::Start, "a"),
             ("éab", true, End::Finish, "b"),
+            ("ſelect", true, End::Start, "ſelect"),
+            ("\u{212a}ey", true, End::Start, "\u{212a}ey"),
+            ("aſt", true, End::Start, "a"),
         ] {
             let got = unfolded(literal.as_bytes(), exact, end);
             assert_eq!(got, kept.as_bytes(), "{literal}");
