@@ -663,6 +663,8 @@ struct Filed {
 struct Scratch {
     filings: Vec<Filing>,
     walks: u64,
+    /// How many ops the last line came to.
+    ops: usize,
 }
 
 impl Scratch {
@@ -692,6 +694,7 @@ impl Clone for Scratch {
         Scratch {
             filings: Vec::new(),
             walks: self.walks,
+            ops: self.ops,
         }
     }
 }
@@ -1366,7 +1369,8 @@ impl ParseState {
         skip: Option<(usize, String)>,
         budget: &mut TokenBudget<'_>,
     ) -> Result<Vec<(usize, ScopeStackOp)>, ParsingError> {
-        let mut res = Vec::new();
+        // As many as the last line had, so a line rarely grows its list.
+        let mut res = Vec::with_capacity(self.scratch.ops);
 
         if start_at == 0 && self.first_line {
             let cur_level = &self.stack[self.stack.len() - 1];
@@ -1459,6 +1463,7 @@ impl ParseState {
         // See `outer_skipped` in `parse_line_inner_from`.
         self.skipped_branches = walk.outer_skipped;
 
+        self.scratch.ops = walk.res.len();
         Ok(walk.res)
     }
 
