@@ -2024,8 +2024,10 @@ contexts:
             r"(?=\b(type|val|external|class|module|end)\b)|^\s*$", // OCaml
             r"(?={)|$\n?",                                         // Groovy
         ] {
+            // A blank line holds none of the first branch's literals, and the
+            // second branch matches it.
             assert!(
-                !Regex::new(pattern.to_string()).has_prefilter(),
+                Regex::new(pattern.to_string()).search("\n", 0, 1, None, true),
                 "the second branch of {pattern} was filtered on the first branch's literals"
             );
         }

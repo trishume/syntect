@@ -110,6 +110,9 @@ struct Prefilter {
     /// the first of them; false for suffixes, and where `\G` ties a match to
     /// where the search began.
     starts: bool,
+    /// The literals are in every match but an empty one, so they filter only
+    /// a search that rules empty matches out.
+    not_empty: bool,
 }
 
 // Boxing `One` made an editor's whole-set bench peak 2 MB higher (3c049e6); `Prefilter` is boxed whole instead.
@@ -188,36 +191,52 @@ impl Prefilter {
         // Oniguruma's `\G` matches where the search began, so moving the start moves it.
         let movable = !pattern.contains("\\G");
         let folds = regex_impl::FOLDS_TO_SEVERAL && ignores_case(pattern);
-        let found =
+        let found = |readings: &[Option<&str>], not_empty| {
             readings
-                .into_iter()
+                .iter()
                 .flatten()
+                .copied()
                 .filter_map(parse)
                 .find_map(|hir| {
                     let extract = |kind| Extractor::new().kind(kind).extract(&hir);
-                    match Self::of(extract(ExtractKind::Prefix), End::Start, folds) {
+                    match Self::of(extract(ExtractKind::Prefix), End::Start, folds, not_empty) {
                         Some(literals) => Some(Prefilter {
                             literals,
                             starts: movable,
+                            not_empty,
                         }),
-                        None => Self::of(extract(ExtractKind::Suffix), End::Finish, folds).map(
-                            |literals| Prefilter {
-                                literals,
-                                starts: false,
-                            },
-                        ),
+                        None => {
+                            Self::of(extract(ExtractKind::Suffix), End::Finish, folds, not_empty)
+                                .map(|literals| Prefilter {
+                                    literals,
+                                    starts: false,
+                                    not_empty,
+                                })
+                        }
                     }
-                });
-        found
+                })
+        };
+        // Failing that, the same without the matches that are empty, which a
+        // scope-only rule never asks for: Rust's `\b(?x: |Box|Option…)\b` is
+        // filtered on its names. Not through `(?=X)`, where the empty match
+        // is `X`'s and the pattern's may go on past it.
+        found(&readings, false).or_else(|| found(&[readings[0], readings[2], readings[4]], true))
     }
 
     /// The searcher for `seq`, the literals at `end` of every match. Where
     /// the engine `folds` a character to several, each is first cut to what
     /// [`unfolded`] says a matching text has to hold.
-    fn of(seq: regex_syntax::hir::literal::Seq, end: End, folds: bool) -> Option<Literals> {
+    fn of(
+        seq: regex_syntax::hir::literal::Seq,
+        end: End,
+        folds: bool,
+        not_empty: bool,
+    ) -> Option<Literals> {
         let mut literals: Vec<&[u8]> = seq
             .literals()?
             .iter()
+            // An exact empty literal is a whole match that is empty.
+            .filter(|literal| !(not_empty && literal.is_exact() && literal.is_empty()))
             .map(|literal| match folds {
                 true => unfolded(literal.as_bytes(), literal.is_exact(), end),
                 false => literal.as_bytes(),
@@ -810,7 +829,10 @@ impl Regex {
         // it holds for the not-empty variant too — that one is this pattern
         // with zero-width matches ruled out, which can only ever match less.
         let mut from = begin;
-        if let Some(prefilter) = self.prefilter() {
+        let prefilter = self
+            .prefilter()
+            .filter(|prefilter| !(prefilter.not_empty && allow_empty));
+        if let Some(prefilter) = prefilter {
             // To the end of the text and not of the range: a match starting
             // inside the range may end, and hold its suffix, beyond it.
             let skip = begin.min(text.len());
@@ -824,9 +846,11 @@ impl Regex {
                     // away. `regex-syntax` and Oniguruma are two readings of one
                     // pattern string, and this is where they would disagree.
                     debug_assert!(
-                        !self
-                            .engine()
-                            .is_some_and(|regex| regex.search(text, begin, end, None)),
+                        !match allow_empty {
+                            true => self.engine(),
+                            false => self.regex_not_empty(),
+                        }
+                        .is_some_and(|regex| regex.search(text, begin, end, None)),
                         "prefilter rejected a line the engine matches: {:?}",
                         self.inner.regex_str
                     );
@@ -1246,6 +1270,25 @@ mod tests {
             let matched = regex.search(text, 0, text.len(), Some(&mut region), true);
             assert_eq!(matched.then(|| region.pos(0).unwrap()), found, "{pattern}");
         }
+    }
+
+    #[test]
+    fn an_empty_alternative_filters_only_a_search_that_rules_empty_out() {
+        let regex = Regex::new(r"\b(?:|Box|Option)\b".to_string());
+        assert!(regex.prefilter().unwrap().not_empty);
+        let mut region = Region::new();
+        for (text, allow_empty, found) in [
+            ("let x: Option", false, Some((7, 13))),
+            ("let x", false, None),
+            ("let x", true, Some((0, 0))),
+        ] {
+            let matched = regex.search(text, 0, text.len(), Some(&mut region), allow_empty);
+            assert_eq!(matched.then(|| region.pos(0).unwrap()), found, "{text}");
+        }
+        // The empty match of a lookahead is not the pattern's.
+        let regex = Regex::new(r"(?=|a)\w+".to_string());
+        assert!(regex.prefilter().is_none());
+        assert!(regex.search("bcd", 0, 3, None, false));
     }
 
     #[test]
