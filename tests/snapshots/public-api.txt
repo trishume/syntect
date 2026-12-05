@@ -312,6 +312,7 @@ pub fn syntect::highlighting::Highlighter<'a>::get_default(&self) -> syntect::hi
 pub fn syntect::highlighting::Highlighter<'a>::new(theme: &'a syntect::highlighting::Theme) -> syntect::highlighting::Highlighter<'a>
 pub fn syntect::highlighting::Highlighter<'a>::style_for_stack(&self, stack: &[syntect::parsing::Scope]) -> syntect::highlighting::Style
 pub fn syntect::highlighting::Highlighter<'a>::style_mod_for_stack(&self, path: &[syntect::parsing::Scope]) -> syntect::highlighting::StyleModifier
+pub fn syntect::highlighting::Highlighter<'a>::theme(&self) -> &'a syntect::highlighting::Theme
 impl<'a> core::fmt::Debug for syntect::highlighting::Highlighter<'a>
 pub fn syntect::highlighting::Highlighter<'a>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a> core::marker::Freeze for syntect::highlighting::Highlighter<'a>
