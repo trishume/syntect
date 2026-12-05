@@ -560,11 +560,13 @@ fn widened(pattern: &str) -> Option<String> {
     Some(out)
 }
 
-/// `pattern` with the whitespace and `#` in its character classes escaped.
+/// `pattern` with the whitespace and `#` in its character classes escaped,
+/// and `\<` and `\>` spelled as the brackets they are.
 ///
 /// Under `(?x)` `regex-syntax` skips them in a class as well, and Oniguruma
 /// does not: `(?x: [ \t]*` would read as tabs only, so a match starting with
-/// a space would be one the prefilter put past the start.
+/// a space would be one the prefilter put past the start. And `regex-syntax`
+/// reads `\<` as the start of a word, so `\<x` would start at the `x`.
 fn spelled(pattern: &str) -> String {
     let mut out = String::with_capacity(pattern.len());
     let mut class = 0usize;
@@ -572,8 +574,13 @@ fn spelled(pattern: &str) -> String {
     while let Some(c) = chars.next() {
         match c {
             '\\' => {
-                out.push(c);
-                out.extend(chars.next());
+                match chars.next() {
+                    Some(bracket @ ('<' | '>')) => out.push(bracket),
+                    escaped => {
+                        out.push(c);
+                        out.extend(escaped);
+                    }
+                }
                 continue;
             }
             '[' => {
@@ -1177,6 +1184,8 @@ mod tests {
             ("[]# ]x", "[]\\x{23}\\x{20}]x"),
             (r"\[ ]", r"\[ ]"),
             ("(?#[) [ ]", "(?#[) [\\x{20}]"),
+            (r"\<x\>", "<x>"),
+            (r"\\<", r"\\<"),
         ] {
             assert_eq!(spelled(pattern), reading, "{pattern}");
         }
@@ -1194,6 +1203,7 @@ mod tests {
                 Some(((0, 5), Some((2, 5)))),
             ),
             (r"ab(?=c|\G)", "xabc", Some(((1, 3), None))),
+            (r"\<x", "a<x", Some(((1, 3), None))),
         ] {
             let regex = Regex::new(pattern.to_string());
             let matched = regex.search(text, 0, text.len(), Some(&mut region), true);
