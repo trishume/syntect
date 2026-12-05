@@ -79,6 +79,7 @@
 - A pattern that spells surrogate code points, which no text holds, loads with fancy-regex too: an item made only of them becomes `\p{Cs}`, and a range reaching into them stops at their edge ([#607])
 - A hidden syntax is loaded without compiling its patterns alone, as a child of `extends` is: a base naming variables only the syntax extending it defines loads, its child colours, and it is not warned about ([#607])
 - Add `SyntaxSet::from_uncompressed_static`, which reads a dump in static memory without copying its packed contexts; `load_defaults_newlines` and `load_defaults_nonewlines` use it
+- Dumps are compressed and read with flate2's `zlib-rs` backend instead of `miniz_oxide`: a syntax opens about a third faster and the bundled dumps are 2% smaller
 
 ### Dependencies
 
