@@ -433,7 +433,7 @@ impl SyntaxDefinition {
                 // rules in the definitions we ship do this: Java's
                 // `pop: 2 + push: annotation-parameters-body` and
                 // `pop: 1 + push: case-label-expression`, and Python's two
-                // `pop: 2 + push:` parameter lists. Upstream's #667.
+                // `pop: 2 + push:` parameter lists. #667's diagnosis.
                 MatchOperation::Push {
                     ctx_refs: SyntaxDefinition::parse_pushargs(s, state, contexts, namer)?,
                     pop_count,
@@ -757,7 +757,7 @@ fn validate_once(regex: &str, validated: &mut HashSet<String>) -> Result<(), Par
 /// Drop the captures naming a group that does not consume.
 ///
 /// A scope on a group inside a lookaround is never applied, so it is not worth
-/// carrying; that is upstream's reason for narrowing a `captures:` mapping to
+/// carrying; that was the reason for narrowing a `captures:` mapping to
 /// the consuming groups, and this does the same thing at the one moment it can
 /// be right about — after `resolve_extends` has merged the parent's variables
 /// and `re_resolve_all_regexes` has rebuilt every regex from them. See

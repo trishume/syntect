@@ -93,10 +93,9 @@ pub struct ParseLineOutput {
     /// number of the line it replaces. Non-empty only when a cross-line `fail`
     /// just resolved.
     ///
-    /// The line number is ours. Upstream's is positional, and
-    /// a second cross-line fail on one `parse_line` appends another run to it, so
-    /// pairing the i-th entry with the i-th buffered line puts one line's ops on
-    /// another's text.
+    /// Named rather than positional: a second cross-line fail on one
+    /// `parse_line` appends another run, so pairing the i-th entry with the
+    /// i-th buffered line put one line's ops on another's text (#655).
     pub replayed: Vec<(usize, Vec<(usize, ScopeStackOp)>)>,
     /// Warnings collected during parsing (e.g. branch point expiry).
     pub warnings: Vec<String>,
@@ -138,8 +137,8 @@ pub struct ParseState {
     /// unbounded cycle: an alternative fails, the rewind restores the embed's
     /// escape, the alternative runs again, the same zero-width escape fires at
     /// the same byte, the escape pops back without advancing, and round again.
-    /// Upstream's own test corpus hangs on `syntax_test_perl.pl` — their
-    /// harness skips the file — and an editor cannot skip a file: the worker
+    /// syntect's own test corpus hung on `syntax_test_perl.pl` — the
+    /// harness skipped the file — and an editor cannot skip a file: the worker
     /// would spin on a core forever and the buffer would never colour.
     ///
     /// So a fire at a position that has already fired
@@ -151,15 +150,14 @@ pub struct ParseState {
     /// `BranchPoint`: the cycle to detect is the one a fail restores, so the
     /// count has to survive the fail to converge.
     ///
-    /// This is upstream's diagnosis and upstream's fix, from the open PR #692
-    /// against issue #650, taken alone — that PR carries several other changes
-    /// on top of unmerged branches. It comes back out when upstream merges it.
+    /// The diagnosis and the fix are #692's, against issue #650, taken
+    /// without the other changes that PR carries.
     zero_width_escape_fires: HashMap<usize, u32>,
     /// The branch points whose alternatives have all run
     /// out at a byte of the line being parsed, by name.
     ///
     /// When a same-line `branch_point` exhausts at a zero-width lookahead,
-    /// upstream advances one character past the lookahead's match so the same
+    /// syntect used to advance one character past the lookahead's match so the same
     /// `(?=…)` cannot fire again. That is not what Sublime does, and the
     /// character it steps over is a character the parent context never gets to
     /// match: a stale keyword rule then matches *inside* an identifier —
@@ -177,11 +175,10 @@ pub struct ParseState {
     /// Entries are byte offsets into one line and never outlive it. They are
     /// dropped as the cursor advances past them, and if nothing at all matches
     /// at the rewound position, `parse_next_token` drops the entry and
-    /// advances one character — upstream's behaviour, kept as the last resort
+    /// advances one character — the old behaviour, kept as the last resort
     /// it always was rather than the first answer.
     ///
-    /// This is upstream's open PR #664 against issue #631, taken alone; it
-    /// comes back out when upstream merges it.
+    /// This is #664 against issue #631, taken without the rest of its stack.
     skipped_branches: Vec<(usize, String)>,
     /// While a cross-line `fail` is replaying a buffered
     /// line, the line that line actually *is*.
@@ -230,13 +227,13 @@ pub struct ParseState {
     /// each correction says which line it is for — the
     /// parser's own 1-based `line_number` — instead of being positional.
     ///
-    /// Upstream appends here, with the comment "in case multiple cross-line
-    /// fails fire on the same parse_line call", and hands the result out as a
+    /// This used to be appended to, with the comment "in case multiple cross-line
+    /// fails fire on the same parse_line call", and handed out as a
     /// bare `Vec<Vec<_>>` whose i-th entry the consumer is expected to pair with
     /// the i-th buffered line. Those two cannot both be right: a second fail on
     /// the same line appends a second run, so the positional mapping slides ops
-    /// from one line onto another's text. Upstream's #655 is that bug, reported
-    /// as a panic; measured here it turned ShellScript from 893 failing
+    /// from one line onto another's text. #655 is that bug, reported
+    /// as a panic; measured, it turned ShellScript from 893 failing
     /// assertions into 2,691, off 41 corrections.
     ///
     /// Naming the line removes the whole class: a later correction for a line
@@ -444,7 +441,7 @@ fn mcs_replaced_by_embed_scope(
 /// then silently does nothing.
 ///
 /// That is the same failure as and the same predicate class as
-/// upstream's #660: three ways of asking one question, one of which quietly
+/// #660: three ways of asking one question, one of which quietly
 /// says no. So there is one place to ask it, and both callers ask here.
 fn branch_point_is_live(bp: &BranchPoint, stack_len: usize) -> bool {
     stack_len > bp.stack_depth.saturating_sub(bp.pop_count)
@@ -1407,7 +1404,7 @@ impl ParseState {
         // push reached, not over one depth of it, and what it watches for is a
         // pop landing back where that push started.
         //
-        // Upstream records `stack.len() + 1` — the depth a push of *one*
+        // It used to record `stack.len() + 1` — the depth a push of *one*
         // context reaches — so a `push:` of K contexts armed a depth the stack
         // never sat at, and a `pop: K` from the top unwound `pre+K → pre`
         // without ever visiting `pre+1`. Nothing flagged it, the position never
@@ -1419,7 +1416,7 @@ impl ParseState {
         // `(pre, post]`; the pop that loops is the one whose landing depth is
         // `pre` exactly. A pop that lands *below* `pre` is not a loop — the
         // context that owned the trigger is gone with it, which is what
-        // upstream's `Pop(1)`-only test was standing in for (Haskell's
+        // the earlier `Pop(1)`-only test was standing in for (Haskell's
         // `immediately-pop2`), and this says directly.
         let armed_pre = {
             let (pos, pre, post) = *non_consuming_push_at;
@@ -1569,7 +1566,7 @@ impl ParseState {
             // `link-def-attr`'s `- match: $` created a branch point inside
             // `link-title-continuation`'s exhaustion replay, and
             // `meta.link.reference.def.markdown` came off on the blank line
-            // where ST keeps it. Upstream's #677, whose diagnosis this is.
+            // where ST keeps it. #677's diagnosis.
             if matches!(match_pattern.operation, MatchOperation::Branch { .. })
                 && self.replay_line.is_some()
                 && match_end >= line.len()
@@ -1630,7 +1627,7 @@ impl ParseState {
                         ..
                     } => Some(pre.saturating_sub(pop_count) + contexts.len()),
                     // Anything else leaves the arming where it is, which is
-                    // upstream's "otherwise leave the state, e.g. non-consuming
+                    // the old comment's "otherwise leave the state, e.g. non-consuming
                     // `set` could also result in a loop". Overwriting it here
                     // *narrows* the guard — a non-consuming `set:` between the
                     // push and the pop hid the push it was armed on — and hung
@@ -1640,7 +1637,7 @@ impl ParseState {
                 };
                 if let Some(reach) = reach {
                     // And never narrower than the one depth
-                    // upstream arms. With a `pop: M` in front, the arithmetic
+                    // the guard used to arm. With a `pop: M` in front, the arithmetic
                     // above can put the reach at or below `pre` and leave the
                     // range empty — but the stack can still come back up
                     // through `pre + 1` under later pushes at this same byte,
@@ -1683,7 +1680,7 @@ impl ParseState {
             // Nothing matched at a position where a branch
             // point ran out, so the parent context has nothing to offer here
             // either. Drop the entry and advance one character — which is what
-            // upstream does unconditionally, kept as the last resort. See
+            // syntect used to do unconditionally, kept as the last resort. See
             // `skipped_branches`.
             self.skipped_branches.retain(|(at, _)| *at != *start);
             match line[*start..].char_indices().nth(1) {
@@ -2367,8 +2364,8 @@ impl ParseState {
             // Same-line exhaustion. rewind to where the
             // branch point matched and record its name, so the parent
             // context's next rule is offered the position that the branch
-            // took. Upstream advances one character past the lookahead
-            // instead, which steps the cursor into the middle of the token the
+            // took. Advancing one character past the lookahead
+            // instead, as syntect used to, which steps the cursor into the middle of the token the
             // parent was about to match. See `skipped_branches`.
             //
             // Unless the position is not a position in *this* string: a
@@ -2560,7 +2557,7 @@ impl ParseState {
             // all. Past the end they land on the next line's baseline instead,
             // which is where ST has them: the definition's pop straddles the
             // blank line and the paragraph after it, not the title's line and
-            // the blank one. Upstream's #677.
+            // the blank one. #677's diagnosis.
             *start = match match_start_pos == 0 && line.len() <= 1 && line.trim().is_empty() {
                 true => line.len(),
                 false => match_start_pos,
@@ -2933,7 +2930,7 @@ impl ParseState {
                     // `f-string-replacement-meta`.
                     // and cur's own `clear_scopes` is
                     // restored here, before the frames underneath are unwound —
-                    // not after them, which is where upstream puts it.
+                    // not after them, which is where it used to be.
                     //
                     // The atoms a `clear_scopes` took are the ones the frames
                     // below pushed, so while it is in force they are in the
@@ -3011,7 +3008,7 @@ impl ParseState {
                 // already did for `set` — so the second sentence of that
                 // paragraph ("any match will receive the `meta_scope` of the
                 // context being popped *and* the context being pushed") is about
-                // `set`, and upstream's #683, which would take the deeper frames
+                // `set`, and #683, which would take the deeper frames
                 // off a `pop: N + set:` trigger, is contradicted by the
                 // application.
                 let push_pop_count = match *match_op {
@@ -3071,7 +3068,7 @@ impl ParseState {
                     //     source.regexp meta.group.regexp meta.mode.extended.regexp
                     //         storage.modifier.mode.regexp
                     //
-                    // — one `meta.group.regexp`, the target's. Ours had two:
+                    // — one `meta.group.regexp`, the target's. This had two:
                     // the target's `meta_scope` pushed over the leaving
                     // `group-body`'s, whose second atom the target's
                     // `clear_scopes: 1` ate instead of the one ST's clear
@@ -3163,7 +3160,7 @@ impl ParseState {
                         //
                         // Deferring it to the non-initial phase is enough: the two
                         // phases share this predicate, and the one that does not
-                        // emit here emits there. Upstream's #669.
+                        // emit here emits there. #669's diagnosis.
                         //
                         // and a multi-context `set:` is the
                         // same question one target along — see
@@ -3346,7 +3343,7 @@ impl ParseState {
                         // `v2_set_to_target_with_clear_scopes_clears_parent_meta_content_scope`
                         // (the Lisp `defun` shape) pins.
                         //
-                        // This is upstream's #646, taken alone.
+                        // This is #646, taken without the rest of its stack.
                         // a target's `clear_scopes` emitted
                         // in the initial phase (see `early_set_clear`) has
                         // already eaten atoms, and when it sits past the first
@@ -3634,7 +3631,7 @@ impl ParseState {
                     embed_holder = self.stack.last().map(|l| (l.context, l.mcs_skipped));
                     self.pop_frames(pop_count, false);
                     // see `branch_point_is_live`. Against the
-                    // length *before* the contexts go on, as upstream has it —
+                    // length *before* the contexts go on, as it always was —
                     // widening this to the post-push length the way the `push`
                     // and `set` arms count hangs `JavaScript (for PHP
                     // double-quoted)` outright, so what those two do is not

@@ -380,8 +380,8 @@ impl FromStr for ScopeSelectors {
 mod tests {
     use super::*;
 
-    /// What Sublime Text 4206's `score_selector` answers, asked by Murci's
-    /// `make oracle` (`tools/sublime-oracle/`, the `selectors` job). Its scores
+    /// What Sublime Text 4206's `score_selector` answers, asked by a plugin
+    /// run inside it. Its scores
     /// are on a scale of its own, so what is compared is whether a selector
     /// matches, and how the selectors that match one scope rank.
     const SUBLIME_SCORES: &[(&str, &str, u64)] = &[
@@ -747,8 +747,8 @@ mod tests {
             "comment.block source.c++"
         ));
 
-        // Three conjuncts and a group on the right, which is upstream's own
-        // `Symbol List` selector shape.
+        // Three conjuncts and a group on the right, which is the shape of
+        // Sublime's own `Symbol List` selectors.
         let three =
             "(source.c++ | source.objc++) & (meta.class | meta.struct) & meta.block entity.name";
         assert!(

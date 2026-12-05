@@ -139,7 +139,7 @@ fn finish(regex: String, lines_include_newline: bool) -> String {
 /// not match on its own. Sublime's own engine reads it as Perl does — the flag
 /// applies to the rest of its group, and the `|` still separates `ab(?i)c` from
 /// `def` — and so does fancy-regex. Asked of Sublime Text 4206 with
-/// `IsolatedFlag.sublime-syntax` (Murci's `tools/sublime-oracle/probes/`).
+/// a probe definition, `IsolatedFlag.sublime-syntax`, run inside it.
 ///
 /// So where a flag follows something in its alternative and a `|` comes after
 /// it in the same group, the flag is scoped: the rest of its alternative, and

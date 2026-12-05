@@ -183,7 +183,7 @@ impl ScopeRepository {
             return Ok(Scope { a: 0, b: 0 });
         }
         // An empty component is not an atom, wherever it is.
-        // Upstream drops the trailing ones (`trim_end_matches('.')`) and interns
+        // This used to drop the trailing ones (`trim_end_matches('.')`) and intern
         // the rest, so `meta.annotation..identifier.java` came out three atoms
         // deep with an atom named "" in the middle and could never match
         // `meta.annotation.identifier.java`.

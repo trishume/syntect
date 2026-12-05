@@ -112,7 +112,7 @@ struct Prefilter {
     starts: bool,
 }
 
-// Boxing `One` made Murci's bench peak 2 MB higher (3c049e6); `Prefilter` is boxed whole instead.
+// Boxing `One` made an editor's whole-set bench peak 2 MB higher (3c049e6); `Prefilter` is boxed whole instead.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 enum Literals {

@@ -2194,7 +2194,7 @@ impl SyntaxSetBuilder {
         // to let a user's `Packages` override the one that shipped — so `TSX`
         // in the second copy would find the *first* copy's `JSX` for one of its
         // parents and the second's for another.
-        // Upstream's own check then sees parents deriving from different base
+        // `resolve_extends`'s check then sees parents deriving from different base
         // syntaxes and drops the inheritance entirely — "syntax 'TSX' extends
         // parents that derive from different base syntaxes; extends will not
         // be applied" — and every `jsx-*` context TSX inherits goes
@@ -2262,7 +2262,7 @@ impl SyntaxSetBuilder {
                         // than one, because two rules explain the same file:
                         // `prototype_in_pushed` says a context *pushed* from
                         // within the prototype's reach is prototype-free (ST
-                        // agrees with upstream, and its control says the
+                        // agrees with the earlier code, and its control says the
                         // prototype is otherwise applied), while
                         // `prototype_in_embedded` — push, then embed — says
                         // that one keeps it, and `…_plain` says the
