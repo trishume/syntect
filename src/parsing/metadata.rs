@@ -94,6 +94,8 @@ pub struct MetadataItems {
     pub preserve_indent: Option<bool>,
     /// `simple` is the only value Sublime's own packages use.
     pub indent_on_paste: Option<String>,
+    /// What opens and what closes a block that folds, whatever its indentation.
+    pub fold_scopes: Option<Vec<FoldScope>>,
     #[serde(default)]
     pub shell_variables: BTreeMap<String, String>,
     /// For convenience; this is the first value in `shell_variables`
@@ -107,6 +109,19 @@ pub struct MetadataItems {
     /// The first pair of `TM_COMMENT_START` and `TM_COMMENT_END` items in
     /// `shell_variables`, if they exist.
     pub block_comment: Option<(String, String)>,
+}
+
+/// One of the `foldScopes` of a `.tmPreferences`: a block from a token the first
+/// selector matches to one the second does.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct FoldScope {
+    pub begin: String,
+    pub end: String,
+    /// Whether the line breaks before the end stay on screen.
+    #[serde(default)]
+    pub exclude_trailing_newlines: bool,
 }
 
 impl MetadataItems {
@@ -134,6 +149,7 @@ impl MetadataItems {
             indent_square_brackets: self.indent_square_brackets.or(under.indent_square_brackets),
             preserve_indent: self.preserve_indent.or(under.preserve_indent),
             indent_on_paste: self.indent_on_paste.or(under.indent_on_paste),
+            fold_scopes: self.fold_scopes.or(under.fold_scopes),
             shell_variables: BTreeMap::new(),
             line_comment: None,
             line_comment_disables_indent: false,
@@ -181,6 +197,7 @@ const KEYS_WE_USE: &[&str] = &[
     "indentSquareBrackets",
     "preserveIndent",
     "indentOnPaste",
+    "foldScopes",
     "shellVariables",
 ];
 
@@ -215,7 +232,7 @@ impl LoadMetadata {
     /// `warnings`.
     pub(crate) fn into_metadata(self, warnings: &mut Vec<String>) -> Metadata {
         let LoadMetadata { mut loaded } = self;
-        // Most `.tmPreferences` are symbol lists and folds, which are not read.
+        // Most `.tmPreferences` are symbol lists, which are not read.
         loaded.retain(|raw| {
             KEYS_WE_USE
                 .iter()
@@ -401,6 +418,14 @@ impl MetadataSet {
             .and_then(|value| value.as_object_mut())
         {
             vars.retain(|_, value| value.as_str().is_some());
+        }
+
+        // Nor does one pair that is not two selectors.
+        if let Some(scopes) = settings
+            .get_mut("foldScopes")
+            .and_then(|value| value.as_array_mut())
+        {
+            scopes.retain(|scope| FoldScope::deserialize(scope).is_ok());
         }
 
         let mut items: MetadataItems =
@@ -852,6 +877,31 @@ mod tests {
 
     /// Comment markers are strings. A number is not one, and it must not
     /// stop a later string marker from loading.
+    #[test]
+    fn fold_scopes_are_read_and_a_malformed_one_is_left_out() {
+        let settings = serde_json::json!({
+            "indentParens": true,
+            "foldScopes": [
+                { "begin": "a.begin", "end": "a.end", "excludeTrailingNewlines": true },
+                { "begin": "b.begin" },
+                { "begin": "c.begin", "end": "c.end" },
+            ],
+        });
+        let set =
+            MetadataSet::from_raw(("source.x".into(), settings.as_object().cloned().unwrap()))
+                .unwrap();
+        let scopes = set.items.fold_scopes.unwrap();
+        let read: Vec<_> = scopes
+            .iter()
+            .map(|s| (s.begin.as_str(), s.end.as_str(), s.exclude_trailing_newlines))
+            .collect();
+        assert_eq!(
+            read,
+            [("a.begin", "a.end", true), ("c.begin", "c.end", false)]
+        );
+        assert_eq!(set.items.indent_parens, Some(true));
+    }
+
     #[test]
     fn metadata_load_skips_non_string_comment_marker() {
         let items = serde_json::json!({

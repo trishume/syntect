@@ -34,7 +34,7 @@
 - Lines are parsed with their `\n`, as Sublime Text parses them: `SyntaxSet::load_defaults_nonewlines`, its dump, `ClassedHTMLGenerator::parse_html_for_line` and the rewriting of patterns for lines without one are removed, and `SyntaxDefinition::load_from_str` and `SyntaxSetBuilder::add_from_folder` lose their `lines_include_newline` argument ([#394]). `SyntaxSet::load_from_folder` loads for lines with their `\n`, where it loaded for lines without
 - `ScoredStyle`'s fields carry the rule's place in the theme beside its score, `(MatchPower, u32, T)`, so that of two equal scores the later rule wins
 - `Theme` gains `warnings`, and `ThemeItem` gains `selection_foreground`; the theme dump format changed
-- `MetadataItems` gains `line_comment_disables_indent`; the metadata dump format changed
+- `MetadataItems` gains `line_comment_disables_indent` and `fold_scopes`; the metadata dump format changed
 
 ### Fixes
 
