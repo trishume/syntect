@@ -3,8 +3,8 @@ use crate::easy::{HighlightFile, HighlightLines};
 use crate::escape::Escape;
 use crate::highlighting::{Color, FontStyle, Style, Theme};
 use crate::parsing::{
-    lock_global_scope_repo, BasicScopeStackOp, ParseState, Scope, ScopeStack, ScopeStackOp,
-    SyntaxReference, SyntaxSet,
+    lock_global_scope_repo, take_corrections, BasicScopeStackOp, Held, ParseState, Scope,
+    ScopeStack, ScopeStackOp, SyntaxReference, SyntaxSet, CHILD,
 };
 use crate::util::LinesWithEndings;
 use crate::Error;
@@ -31,6 +31,8 @@ use std::path::Path;
 /// # Example
 ///
 /// ```
+/// # #[cfg(feature = "default-syntaxes")]
+/// # {
 /// use syntect::html::{ClassedHTMLGenerator, ClassStyle};
 /// use syntect::parsing::SyntaxSet;
 /// use syntect::util::LinesWithEndings;
@@ -48,17 +50,68 @@ use std::path::Path;
 ///     html_generator.parse_html_for_line_which_includes_newline(line);
 /// }
 /// let output_html = html_generator.finalize();
+/// # }
 /// ```
+///
+/// A line a `branch_point` later reads differently is written again, so the
+/// HTML [`finalize()`] returns is what the syntax settled on.
 pub struct ClassedHTMLGenerator<'a> {
     syntax_set: &'a SyntaxSet,
-    open_spans: isize,
     parse_state: ParseState,
-    scope_stack: ScopeStack,
+    page: Page,
+    /// The lines a `fail` on a later line may still revise.
+    held: Vec<Held<Written>>,
+}
+
+/// The HTML written so far, and what writing the next line needs.
+struct Page {
     html: String,
+    scope_stack: ScopeStack,
+    open_spans: isize,
     style: ClassStyle,
 }
 
+/// Where a held line's HTML starts, and what it was written from.
+#[derive(Debug, Clone)]
+struct Written {
+    at: usize,
+    scope_stack: ScopeStack,
+    open_spans: isize,
+}
+
+impl Page {
+    fn written(&self) -> Written {
+        Written {
+            at: self.html.len(),
+            scope_stack: self.scope_stack.clone(),
+            open_spans: self.open_spans,
+        }
+    }
+
+    /// Takes the page back to where `written` was taken.
+    fn rewind(&mut self, written: &Written) {
+        self.html.truncate(written.at);
+        self.scope_stack = written.scope_stack.clone();
+        self.open_spans = written.open_spans;
+    }
+
+    fn write(&mut self, line: &str, ops: &[(usize, ScopeStackOp)]) -> Result<(), Error> {
+        let (formatted_line, delta) =
+            line_tokens_to_classed_spans(line, ops, self.style, &mut self.scope_stack)?;
+        self.open_spans += delta;
+        self.html.push_str(&formatted_line);
+        Ok(())
+    }
+}
+
 impl<'a> ClassedHTMLGenerator<'a> {
+    /// Highlight past a pattern the regex engine cannot compile, as
+    /// [`ParseState::ignore_bad_patterns`](crate::parsing::ParseState::ignore_bad_patterns)
+    /// does, rather than fail the line (#564).
+    pub fn ignore_bad_patterns(&mut self, ignore: bool) {
+        self.parse_state.ignore_bad_patterns(ignore);
+    }
+
     #[deprecated(since = "4.2.0", note = "Please use `new_with_class_style` instead")]
     pub fn new(
         syntax_reference: &'a SyntaxReference,
@@ -72,64 +125,59 @@ impl<'a> ClassedHTMLGenerator<'a> {
         syntax_set: &'a SyntaxSet,
         style: ClassStyle,
     ) -> ClassedHTMLGenerator<'a> {
-        let parse_state = ParseState::new(syntax_reference);
-        let open_spans = 0;
-        let html = String::new();
-        let scope_stack = ScopeStack::new();
         ClassedHTMLGenerator {
             syntax_set,
-            open_spans,
-            parse_state,
-            scope_stack,
-            html,
-            style,
+            parse_state: ParseState::new(syntax_reference),
+            page: Page {
+                html: String::new(),
+                scope_stack: ScopeStack::new(),
+                open_spans: 0,
+                style,
+            },
+            held: Vec::new(),
         }
     }
 
     /// Parse the line of code and update the internal HTML buffer with tagged HTML
     ///
-    /// *Note:* This function requires `line` to include a newline at the end and
-    /// also use of the `load_defaults_newlines` version of the syntaxes.
+    /// *Note:* This function requires `line` to include a newline at the end.
+    ///
+    /// # Errors
+    ///
+    /// If parsing the line fails, with the errors of [`ParseState::parse_line`](crate::parsing::ParseState::parse_line), or the ops it returns do not apply to the scope stack.
     pub fn parse_html_for_line_which_includes_newline(&mut self, line: &str) -> Result<(), Error> {
-        let parsed_line = self.parse_state.parse_line(line, self.syntax_set)?.ops;
-        let (formatted_line, delta) = line_tokens_to_classed_spans(
-            line,
-            parsed_line.as_slice(),
-            self.style,
-            &mut self.scope_stack,
-        )?;
-        self.open_spans += delta;
-        self.html.push_str(formatted_line.as_str());
-
+        let out = self.parse_state.parse_line(line, self.syntax_set)?;
+        if let Some(from) = take_corrections(&mut self.held, out.replayed) {
+            self.page.rewind(&self.held[from].before);
+            for held in &mut self.held[from..] {
+                held.before = self.page.written();
+                self.page.write(&held.text, &held.ops)?;
+            }
+        }
+        // Asked after the parse: the line a branch opens on is one it revises.
+        if self.parse_state.is_speculative() {
+            let before = self.page.written();
+            self.page.write(line, &out.ops)?;
+            self.held.push(Held {
+                number: self.parse_state.line_number(),
+                text: line.to_owned(),
+                before,
+                ops: out.ops,
+            });
+        } else {
+            self.page.write(line, &out.ops)?;
+        }
+        let settled = self.parse_state.settled_of(&self.held);
+        self.held.drain(..settled);
         Ok(())
-    }
-
-    /// Parse the line of code and update the internal HTML buffer with tagged HTML
-    ///
-    /// ## Warning
-    /// Due to an unfortunate oversight this function adds a newline after the HTML line,
-    /// and thus requires lines to be passed without newlines in them, and thus requires
-    /// usage of the `load_defaults_nonewlines` version of the default syntaxes.
-    ///
-    /// These versions of the syntaxes can have occasionally incorrect highlighting
-    /// but this function can't be changed without breaking compatibility so is deprecated.
-    #[deprecated(
-        since = "4.5.0",
-        note = "Please use `parse_html_for_line_which_includes_newline` instead"
-    )]
-    pub fn parse_html_for_line(&mut self, line: &str) {
-        self.parse_html_for_line_which_includes_newline(line)
-            .expect("Please use `parse_html_for_line_which_includes_newline` instead");
-        // retain newline
-        self.html.push('\n');
     }
 
     /// Close all open `<span>` tags and return the finished HTML string
     pub fn finalize(mut self) -> String {
-        for _ in 0..self.open_spans {
-            self.html.push_str("</span>");
+        for _ in 0..self.page.open_spans {
+            self.page.html.push_str("</span>");
         }
-        self.html
+        self.page.html
     }
 }
 
@@ -139,11 +187,10 @@ impl<'a> ClassedHTMLGenerator<'a> {
 )]
 pub fn css_for_theme(theme: &Theme) -> String {
     css_for_theme_with_class_style(theme, ClassStyle::Spaced)
-        .expect("Please use `css_for_theme_with_class_style` instead.")
 }
 
 /// Create a complete CSS for a given theme. Can be used inline, or written to a CSS file.
-pub fn css_for_theme_with_class_style(theme: &Theme, style: ClassStyle) -> Result<String, Error> {
+pub fn css_for_theme_with_class_style(theme: &Theme, style: ClassStyle) -> String {
     let mut css = String::new();
 
     css.push_str("/*\n");
@@ -164,57 +211,49 @@ pub fn css_for_theme_with_class_style(theme: &Theme, style: ClassStyle) -> Resul
         }
     };
     if let Some(fgc) = theme.settings.foreground {
-        css.push_str(&format!(
-            " color: #{:02x}{:02x}{:02x};\n",
-            fgc.r, fgc.g, fgc.b
-        ));
+        write_css_declaration(&mut css, "color", fgc);
     }
     if let Some(bgc) = theme.settings.background {
-        css.push_str(&format!(
-            " background-color: #{:02x}{:02x}{:02x};\n",
-            bgc.r, bgc.g, bgc.b
-        ));
+        write_css_declaration(&mut css, "background-color", bgc);
     }
     css.push_str("}\n\n");
 
     for i in &theme.scopes {
-        let rule_start = css.len();
-        for scope_selector in &i.scope.selectors {
-            let scopes = scope_selector.extract_scopes();
-            if scopes.is_empty() {
-                // An empty selector (e.g. from a trailing comma in the theme's
-                // scope list) has no class to target, skip it.
-                continue;
+        // One that matches nothing, or whatever has no class, is no CSS selector.
+        let selectors = i.scope.selectors.iter().map(|s| s.extract_scopes());
+        let mut written = 0;
+        for scopes in selectors.filter(|scopes| !scopes.is_empty()) {
+            if written > 0 {
+                css.push_str(", ");
             }
-            for k in &scopes {
-                scope_to_selector(&mut css, *k, style);
-                css.push(' '); // join multiple scopes
+            written += 1;
+            for (at, k) in scopes.iter().enumerate() {
+                if at > 0 {
+                    css.push(' ');
+                }
+                // `>` is CSS's child combinator too, and nested spans are the stack.
+                match *k == *CHILD {
+                    true => css.push('>'),
+                    false => scope_to_selector(&mut css, *k, style),
+                }
             }
-            css.pop(); // remove trailing space
-            css.push_str(", "); // join multiple selectors
         }
-        if css.len() == rule_start {
-            // No selector was written, so there is nothing to attach the style to
+        if written == 0 {
             continue;
         }
-        let len = css.len();
-        css.truncate(len - 2); // remove trailing ", "
         css.push_str(" {\n");
 
         if let Some(fg) = i.style.foreground {
-            css.push_str(&format!(" color: #{:02x}{:02x}{:02x};\n", fg.r, fg.g, fg.b));
+            write_css_declaration(&mut css, "color", fg);
         }
 
         if let Some(bg) = i.style.background {
-            css.push_str(&format!(
-                " background-color: #{:02x}{:02x}{:02x};\n",
-                bg.r, bg.g, bg.b
-            ));
+            write_css_declaration(&mut css, "background-color", bg);
         }
 
         if let Some(fs) = i.style.font_style {
-            if fs.contains(FontStyle::UNDERLINE) {
-                css.push_str("text-decoration: underline;\n");
+            if let Some(line) = underline_css(fs) {
+                css.push_str(&format!("text-decoration: {line};\n"));
             }
             if fs.contains(FontStyle::BOLD) {
                 css.push_str("font-weight: bold;\n");
@@ -226,7 +265,7 @@ pub fn css_for_theme_with_class_style(theme: &Theme, style: ClassStyle) -> Resul
         css.push_str("}\n");
     }
 
-    Ok(css)
+    css
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -308,8 +347,9 @@ fn escape_css_identifier(identifier: &str) -> String {
 /// and `HighlightLines` from `syntect::easy` to create a full highlighted HTML snippet for
 /// a string (which can contain many lines).
 ///
-/// Note that the `syntax` passed in must be from a `SyntaxSet` compiled for newline characters.
-/// This is easy to get with `SyntaxSet::load_defaults_newlines()`. (Note: this was different before v3.0)
+/// # Errors
+///
+/// If parsing or highlighting a line fails, as [`HighlightLines::highlight_line`](crate::easy::HighlightLines::highlight_line) does.
 pub fn highlighted_html_for_string(
     s: &str,
     ss: &SyntaxSet,
@@ -335,8 +375,9 @@ pub fn highlighted_html_for_string(
 /// and `HighlightFile` from `syntect::easy` to create a full highlighted HTML snippet for
 /// a file.
 ///
-/// Note that the `syntax` passed in must be from a `SyntaxSet` compiled for newline characters.
-/// This is easy to get with `SyntaxSet::load_defaults_newlines()`. (Note: this was different before v3.0)
+/// # Errors
+///
+/// An I/O error if the file cannot be read, and the errors of [`highlighted_html_for_string`] for its lines.
 pub fn highlighted_html_for_file<P: AsRef<Path>>(
     path: P,
     ss: &SyntaxSet,
@@ -376,6 +417,10 @@ pub fn highlighted_html_for_file<P: AsRef<Path>>(
 /// Returns the HTML string and the number of `<span>` tags opened
 /// (negative for closed). So that you can emit the correct number of closing
 /// tags at the end.
+///
+/// # Errors
+///
+/// `Error::ScopeError` if `ops` do not apply to `stack`, such as a `Restore` with nothing cleared.
 pub fn line_tokens_to_classed_spans(
     line: &str,
     ops: &[(usize, ScopeStackOp)],
@@ -464,12 +509,31 @@ pub enum IncludeBackground {
     IfDifferent(Color),
 }
 
+/// The CSS `text-decoration` for a font style's underline, if it has one.
+fn underline_css(style: FontStyle) -> Option<&'static str> {
+    if style.contains(FontStyle::SQUIGGLY_UNDERLINE) {
+        Some("underline wavy")
+    } else if style.contains(FontStyle::STIPPLED_UNDERLINE) {
+        Some("underline dotted")
+    } else if style.contains(FontStyle::UNDERLINE) {
+        Some("underline")
+    } else {
+        None
+    }
+}
+
 fn write_css_color(s: &mut String, c: Color) {
     if c.a != 0xFF {
         write!(s, "#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a).unwrap();
     } else {
         write!(s, "#{:02x}{:02x}{:02x}", c.r, c.g, c.b).unwrap();
     }
+}
+
+fn write_css_declaration(css: &mut String, property: &str, color: Color) {
+    write!(css, " {property}: ").unwrap();
+    write_css_color(css, color);
+    css.push_str(";\n");
 }
 
 /// Output HTML for a line of code with `<span>` elements using inline
@@ -481,6 +545,8 @@ fn write_css_color(s: &mut String, c: Color) {
 /// # Examples
 ///
 /// ```
+/// # #[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
+/// # {
 /// use syntect::easy::HighlightLines;
 /// use syntect::parsing::SyntaxSet;
 /// use syntect::highlighting::{ThemeSet, Style};
@@ -495,7 +561,12 @@ fn write_css_color(s: &mut String, c: Color) {
 /// let regions = h.highlight_line("5", &ps).unwrap();
 /// let html = styled_line_to_highlighted_html(&regions[..], IncludeBackground::No).unwrap();
 /// assert_eq!(html, "<span style=\"color:#d08770;\">5</span>");
+/// # }
 /// ```
+///
+/// # Errors
+///
+/// Only if formatting into the string fails, which writing to a `String` does not.
 pub fn styled_line_to_highlighted_html(
     v: &[(Style, &str)],
     bg: IncludeBackground,
@@ -507,6 +578,10 @@ pub fn styled_line_to_highlighted_html(
 
 /// Like `styled_line_to_highlighted_html` but appends to a `String` for increased efficiency.
 /// In fact `styled_line_to_highlighted_html` is just a wrapper around this function.
+///
+/// # Errors
+///
+/// Only if formatting into the string fails, which writing to a `String` does not.
 pub fn append_highlighted_html_for_styled_line(
     v: &[(Style, &str)],
     bg: IncludeBackground,
@@ -537,8 +612,8 @@ pub fn append_highlighted_html_for_styled_line(
                 write_css_color(s, style.background);
                 write!(s, ";")?;
             }
-            if style.font_style.contains(FontStyle::UNDERLINE) {
-                write!(s, "text-decoration:underline;")?;
+            if let Some(line) = underline_css(style.font_style) {
+                write!(s, "text-decoration:{line};")?;
             }
             if style.font_style.contains(FontStyle::BOLD) {
                 write!(s, "font-weight:bold;")?;
@@ -652,7 +727,7 @@ mod tests {
         // This syntax I wrote tests edge cases of prototypes
         // I verified the output HTML against what ST3 does with the same syntax and file
         let mut builder = SyntaxSetBuilder::new();
-        builder.add_from_folder("testdata", true).unwrap();
+        builder.add_from_folder("testdata").unwrap();
         let ss = builder.build();
         let ts = ThemeSet::load_defaults();
         let html = highlighted_html_for_file(
@@ -668,12 +743,9 @@ mod tests {
     #[test]
     fn test_classed_html_generator_doesnt_panic() {
         let current_code = "{\n    \"headers\": [\"Number\", \"Title\"],\n    \"records\": [\n        [\"1\", \"Gutenberg\"],\n        [\"2\", \"Printing\"]\n    ],\n}\n";
-        let syntax_def = SyntaxDefinition::load_from_str(
-            include_str!("../testdata/JSON.sublime-syntax"),
-            true,
-            None,
-        )
-        .unwrap();
+        let syntax_def =
+            SyntaxDefinition::load_from_str(include_str!("../testdata/JSON.sublime-syntax"), None)
+                .unwrap();
         let mut syntax_set_builder = SyntaxSetBuilder::new();
         syntax_set_builder.add(syntax_def);
         let syntax_set = syntax_set_builder.build();
@@ -757,7 +829,7 @@ fn main() {
     fn test_css_for_theme_with_class_style_issue_308() {
         let theme_set = ThemeSet::load_defaults();
         let theme = theme_set.themes.get("Solarized (dark)").unwrap();
-        let css = css_for_theme_with_class_style(theme, ClassStyle::Spaced).unwrap();
+        let css = css_for_theme_with_class_style(theme, ClassStyle::Spaced);
         assert!(!css.contains(".c++"));
         assert!(css.contains(".c\\2b \\2b "));
     }
@@ -774,6 +846,7 @@ fn main() {
                 background: None,
                 font_style: None,
             },
+            selection_foreground: None,
         };
         let theme = Theme {
             scopes: vec![
@@ -786,13 +859,111 @@ fn main() {
             ..Theme::default()
         };
 
-        let css = css_for_theme_with_class_style(&theme, ClassStyle::Spaced).unwrap();
+        let css = css_for_theme_with_class_style(&theme, ClassStyle::Spaced);
         let rules = css.split_once(".code {\n}\n\n").unwrap().1;
         assert_eq!(
             rules,
             ".keyword {\n color: #000000;\n}\n\
              .comment {\n color: #ffffff;\n}\n\
              .string {\n color: #000000;\n}\n"
+        );
+    }
+}
+
+#[cfg(all(test, feature = "yaml-load"))]
+mod revised_tests {
+    use super::*;
+    use crate::parsing::revised_line_set;
+
+    /// A line a `fail` takes back is written again, and the HTML is what
+    /// the syntax settled on: every span closed, none of the dropped reading.
+    #[test]
+    fn a_line_a_fail_takes_back_is_written_again() {
+        let ss = revised_line_set();
+        {
+            let mut h = ClassedHTMLGenerator::new_with_class_style(
+                &ss.syntaxes()[0],
+                &ss,
+                ClassStyle::Spaced,
+            );
+            for line in ["TRY\n", "FAIL\n", "x\n"] {
+                h.parse_html_for_line_which_includes_newline(line).unwrap();
+            }
+            let html = h.finalize();
+            assert!(html.contains("fallback content"), "{html}");
+            assert!(!html.contains("meta try"), "{html}");
+            assert_eq!(
+                html.matches("<span").count(),
+                html.matches("</span>").count(),
+                "{html}"
+            );
+            assert!(
+                html.starts_with("<span class=\"source revised\">"),
+                "{html}"
+            );
+            assert_eq!(html.matches("source revised").count(), 1, "{html}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod child_css_tests {
+    use super::*;
+    use crate::highlighting::{ScopeSelectors, StyleModifier, ThemeItem};
+    use std::str::FromStr;
+
+    /// `>` in a theme's selector is CSS's child combinator, which is what nested
+    /// spans make of a scope directly inside another.
+    #[test]
+    fn the_child_operator_is_written_as_the_css_combinator() {
+        let theme = Theme {
+            scopes: vec![ThemeItem {
+                scope: ScopeSelectors::from_str("meta.block>keyword").unwrap(),
+                style: StyleModifier {
+                    foreground: Some(Color::BLACK),
+                    background: None,
+                    font_style: None,
+                },
+                selection_foreground: None,
+            }],
+            ..Theme::default()
+        };
+        let css = css_for_theme_with_class_style(&theme, ClassStyle::Spaced);
+        assert!(css.contains(".meta.block > .keyword {"), "{css}");
+    }
+
+    /// Sublime Text reads a group never closed as matching nothing, and the
+    /// empty selector as matching all: neither is a CSS selector, and the rules
+    /// round them are still whole.
+    #[test]
+    fn a_rule_css_cannot_select_is_left_out() {
+        let rule = |selectors: &str| ThemeItem {
+            scope: ScopeSelectors::from_str(selectors).unwrap(),
+            style: StyleModifier {
+                foreground: Some(Color {
+                    r: 1,
+                    g: 2,
+                    b: 3,
+                    a: 0x80,
+                }),
+                ..StyleModifier::default()
+            },
+            selection_foreground: None,
+        };
+        let theme = Theme {
+            scopes: vec![
+                rule("string"),
+                rule("(a"),
+                rule(""),
+                rule("comment, , keyword"),
+            ],
+            ..Theme::default()
+        };
+        let css = css_for_theme_with_class_style(&theme, ClassStyle::Spaced);
+        let rules = css.split_once(".code {\n}\n\n").unwrap().1;
+        assert_eq!(
+            rules,
+            ".string {\n color: #01020380;\n}\n.comment, .keyword {\n color: #01020380;\n}\n"
         );
     }
 }

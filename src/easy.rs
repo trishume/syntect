@@ -3,25 +3,27 @@
 //! and caching.
 
 use crate::highlighting::{HighlightIterator, HighlightState, Highlighter, Style, Theme};
-use crate::parsing::{ParseState, ScopeStack, ScopeStackOp, SyntaxReference, SyntaxSet};
+use crate::parsing::{
+    take_corrections, Held, ParseState, ScopeStack, ScopeStackOp, SyntaxReference, SyntaxSet,
+};
 use crate::Error;
 use std::fs::File;
 use std::io::{self, BufReader};
+use std::ops::Range;
 use std::path::Path;
 // use util::debug_print_ops;
 
 /// Simple way to go directly from lines of text to colored tokens.
 ///
-/// Depending on how you load the syntaxes (see the [`SyntaxSet`] docs), this can either take
-/// strings with trailing `\n`s or without.
-///
-/// [`SyntaxSet`]: ../parsing/struct.SyntaxSet.html
+/// Each line keeps its trailing `\n`.
 ///
 /// # Examples
 ///
 /// Prints colored lines of a string to the terminal
 ///
 /// ```
+/// # #[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
+/// # {
 /// use syntect::easy::HighlightLines;
 /// use syntect::parsing::SyntaxSet;
 /// use syntect::highlighting::{ThemeSet, Style};
@@ -34,19 +36,71 @@ use std::path::Path;
 /// let syntax = ps.find_syntax_by_extension("rs").unwrap();
 /// let mut h = HighlightLines::new(syntax, &ts.themes["base16-ocean.dark"]);
 /// let s = "pub struct Wow { hi: u64 }\nfn blah() -> u64 {}";
-/// for line in LinesWithEndings::from(s) { // LinesWithEndings enables use of newlines mode
+/// for line in LinesWithEndings::from(s) { // a line keeps its `\n`
 ///     let ranges: Vec<(Style, &str)> = h.highlight_line(line, &ps).unwrap();
 ///     let escaped = as_24_bit_terminal_escaped(&ranges[..], true);
 ///     print!("{}", escaped);
 /// }
+/// # }
 /// ```
+///
+/// A syntax with `branch_point`s can find out on a later line that it read
+/// earlier ones wrong. [`highlight_line`] has already handed those lines back,
+/// so it gets the rest of the file right but not them; [`highlight_line_final`]
+/// hands each line back only once nothing can change it.
+///
+/// [`highlight_line`]: Self::highlight_line
+/// [`highlight_line_final`]: Self::highlight_line_final
 pub struct HighlightLines<'a> {
     highlighter: Highlighter<'a>,
     parse_state: ParseState,
     highlight_state: HighlightState,
+    /// The lines a `fail` on a later line may still revise.
+    held: Vec<Held<HighlightState>>,
+}
+
+/// A highlighted line that no later line can change, from
+/// [`HighlightLines::highlight_line_final`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinalLine {
+    /// The line as it was given.
+    pub text: String,
+    /// Each run of `text` and its style, in order and covering all of it.
+    pub ranges: Vec<(Style, Range<usize>)>,
+}
+
+/// Byte ranges for runs that follow each other from the start of their line.
+fn ranges_of(regions: &[(Style, &str)]) -> Vec<(Style, Range<usize>)> {
+    let mut start = 0;
+    regions
+        .iter()
+        .map(|(style, region)| {
+            let range = start..start + region.len();
+            start = range.end;
+            (*style, range)
+        })
+        .collect()
+}
+
+impl FinalLine {
+    /// The runs as the other highlighting functions give them, for
+    /// [`as_24_bit_terminal_escaped`](crate::util::as_24_bit_terminal_escaped) and the like.
+    pub fn regions(&self) -> Vec<(Style, &str)> {
+        self.ranges
+            .iter()
+            .map(|(style, range)| (*style, &self.text[range.clone()]))
+            .collect()
+    }
 }
 
 impl<'a> HighlightLines<'a> {
+    /// Highlight past a pattern the regex engine cannot compile, as
+    /// [`ParseState::ignore_bad_patterns`](crate::parsing::ParseState::ignore_bad_patterns)
+    /// does, rather than fail the line (#564).
+    pub fn ignore_bad_patterns(&mut self, ignore: bool) {
+        self.parse_state.ignore_bad_patterns(ignore);
+    }
+
     pub fn new(syntax: &SyntaxReference, theme: &'a Theme) -> HighlightLines<'a> {
         let highlighter = Highlighter::new(theme);
         let highlight_state = HighlightState::new(&highlighter, ScopeStack::new());
@@ -54,6 +108,7 @@ impl<'a> HighlightLines<'a> {
             highlighter,
             parse_state: ParseState::new(syntax),
             highlight_state,
+            held: Vec::new(),
         }
     }
 
@@ -71,22 +126,121 @@ impl<'a> HighlightLines<'a> {
     }
 
     /// Highlights a line of a file
+    ///
+    /// The line keeps its `\n`, as Sublime Text's lines do; only a file's last line may lack one.
+    /// [`LinesWithEndings`](crate::util::LinesWithEndings) splits text that way.
+    ///
+    /// The line may be read differently once later lines are seen, and its
+    /// ranges are not revised: see [`highlight_line_final`](Self::highlight_line_final).
+    ///
+    /// # Errors
+    ///
+    /// If parsing the line fails, with the errors of [`ParseState::parse_line`](crate::parsing::ParseState::parse_line), or the ops it returns do not apply to the scope stack.
     pub fn highlight_line<'b>(
         &mut self,
         line: &'b str,
         syntax_set: &SyntaxSet,
     ) -> Result<Vec<(Style, &'b str)>, Error> {
-        // println!("{}", self.highlight_state.path);
-        let ops = self.parse_state.parse_line(line, syntax_set)?.ops;
-        // use util::debug_print_ops;
-        // debug_print_ops(line, &ops);
-        let iter =
-            HighlightIterator::new(&mut self.highlight_state, &ops[..], line, &self.highlighter);
-        Ok(iter.collect())
+        Ok(self.step(line, syntax_set)?.0)
+    }
+
+    /// Highlights a line of a file, and hands back the lines no later line can
+    /// change any more: none since the oldest `branch_point` still open, and
+    /// this one last when there is none.
+    ///
+    /// Call [`finish`](Self::finish) after the last line for any still held.
+    ///
+    /// # Errors
+    ///
+    /// If parsing the line fails, with the errors of [`ParseState::parse_line`](crate::parsing::ParseState::parse_line), or the ops it returns do not apply to the scope stack.
+    pub fn highlight_line_final(
+        &mut self,
+        line: &str,
+        syntax_set: &SyntaxSet,
+    ) -> Result<Vec<FinalLine>, Error> {
+        let (regions, settled) = self.step(line, syntax_set)?;
+        let open = self.parse_state.is_speculative();
+        let mut lines: Vec<FinalLine> = settled
+            .into_iter()
+            .map(|held| self.final_line(held))
+            .collect();
+        if !open {
+            lines.push(FinalLine {
+                text: line.to_owned(),
+                ranges: ranges_of(&regions),
+            });
+        }
+        Ok(lines)
+    }
+
+    /// The lines [`highlight_line_final`](Self::highlight_line_final) still
+    /// holds, as they are read now, for after the last line of the text.
+    pub fn finish(&mut self) -> Vec<FinalLine> {
+        std::mem::take(&mut self.held)
+            .into_iter()
+            .map(|held| self.final_line(held))
+            .collect()
+    }
+
+    /// Parses a line, draws again any held line a `fail` revised, and returns
+    /// this line's runs and the held lines this one settled.
+    #[allow(clippy::type_complexity)]
+    fn step<'b>(
+        &mut self,
+        line: &'b str,
+        syntax_set: &SyntaxSet,
+    ) -> Result<(Vec<(Style, &'b str)>, Vec<Held<HighlightState>>), Error> {
+        let out = self.parse_state.parse_line(line, syntax_set)?;
+        if let Some(from) = take_corrections(&mut self.held, out.replayed) {
+            self.highlight_state = self.held[from].before.clone();
+            for held in &mut self.held[from..] {
+                held.before = self.highlight_state.clone();
+                HighlightIterator::new(
+                    &mut self.highlight_state,
+                    &held.ops,
+                    &held.text,
+                    &self.highlighter,
+                )
+                .for_each(drop);
+            }
+        }
+        // Asked after the parse: the line a branch opens on is one it revises.
+        let before = self
+            .parse_state
+            .is_speculative()
+            .then(|| self.highlight_state.clone());
+        let regions =
+            HighlightIterator::new(&mut self.highlight_state, &out.ops, line, &self.highlighter)
+                .collect();
+        if let Some(before) = before {
+            self.held.push(Held {
+                number: self.parse_state.line_number(),
+                text: line.to_owned(),
+                before,
+                ops: out.ops,
+            });
+        }
+        let settled = self.parse_state.settled_of(&self.held);
+        Ok((regions, self.held.drain(..settled).collect()))
+    }
+
+    fn final_line(&self, held: Held<HighlightState>) -> FinalLine {
+        let mut state = held.before;
+        let regions: Vec<(Style, &str)> =
+            HighlightIterator::new(&mut state, &held.ops, &held.text, &self.highlighter).collect();
+        let ranges = ranges_of(&regions);
+        FinalLine {
+            text: held.text,
+            ranges,
+        }
     }
 
     /// This starts again from a previous state, useful for highlighting a file incrementally for
     /// which you've cached the highlight and parse state.
+    ///
+    /// Cache a state only where [`ParseState::is_speculative`] is false: from
+    /// one taken inside a `branch_point`, a `fail` can revise lines this never
+    /// saw, and those stay as they were drawn.
     pub fn from_state(
         theme: &'a Theme,
         highlight_state: HighlightState,
@@ -96,6 +250,7 @@ impl<'a> HighlightLines<'a> {
             highlighter: Highlighter::new(theme),
             parse_state,
             highlight_state,
+            held: Vec::new(),
         }
     }
 
@@ -126,10 +281,11 @@ impl<'a> HighlightFile<'a> {
     ///
     /// # Examples
     ///
-    /// Using the `newlines` mode is a bit involved but yields more robust and glitch-free highlighting,
-    /// as well as being slightly faster since it can re-use a line buffer.
+    /// Lines are read with their `\n`, into one buffer.
     ///
     /// ```
+    /// # #[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
+    /// # {
     /// use syntect::parsing::SyntaxSet;
     /// use syntect::highlighting::{ThemeSet, Style};
     /// use syntect::util::as_24_bit_terminal_escaped;
@@ -152,27 +308,12 @@ impl<'a> HighlightFile<'a> {
     /// }
     /// # Ok(())
     /// # }
+    /// # }
     /// ```
     ///
-    /// This example uses `reader.lines()` to get lines without a newline character, it's simpler but may break on rare tricky cases.
+    /// # Errors
     ///
-    /// ```
-    /// use syntect::parsing::SyntaxSet;
-    /// use syntect::highlighting::{ThemeSet, Style};
-    /// use syntect::util::as_24_bit_terminal_escaped;
-    /// use syntect::easy::HighlightFile;
-    /// use std::io::BufRead;
-    ///
-    /// let ss = SyntaxSet::load_defaults_nonewlines();
-    /// let ts = ThemeSet::load_defaults();
-    ///
-    /// let mut highlighter = HighlightFile::new("testdata/parser.rs", &ss, &ts.themes["base16-ocean.dark"]).unwrap();
-    /// for maybe_line in highlighter.reader.lines() {
-    ///     let line = maybe_line.unwrap();
-    ///     let regions: Vec<(Style, &str)> = highlighter.highlight_lines.highlight_line(&line, &ss).unwrap();
-    ///     println!("{}", as_24_bit_terminal_escaped(&regions[..], true));
-    /// }
-    /// ```
+    /// An I/O error if the file cannot be opened, or its first line cannot be read where the file name alone does not decide its syntax.
     pub fn new<P: AsRef<Path>>(
         path_obj: P,
         ss: &SyntaxSet,
@@ -290,7 +431,8 @@ impl<'a> Iterator for ScopeRegionIterator<'a> {
     }
 }
 
-#[cfg(test)]
+// Every test here reads the default syntaxes.
+#[cfg(all(test, feature = "default-syntaxes"))]
 mod tests {
     use super::*;
     #[cfg(feature = "default-themes")]
@@ -301,12 +443,12 @@ mod tests {
     #[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
     #[test]
     fn can_highlight_lines() {
-        let ss = SyntaxSet::load_defaults_nonewlines();
+        let ss = SyntaxSet::load_defaults_newlines();
         let ts = ThemeSet::load_defaults();
         let syntax = ss.find_syntax_by_extension("rs").unwrap();
         let mut h = HighlightLines::new(syntax, &ts.themes["base16-ocean.dark"]);
         let ranges = h
-            .highlight_line("pub struct Wow { hi: u64 }", &ss)
+            .highlight_line("pub struct Wow { hi: u64 }\n", &ss)
             .expect("#[cfg(test)]");
         assert!(ranges.len() > 4);
     }
@@ -314,7 +456,7 @@ mod tests {
     #[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
     #[test]
     fn can_highlight_file() {
-        let ss = SyntaxSet::load_defaults_nonewlines();
+        let ss = SyntaxSet::load_defaults_newlines();
         let ts = ThemeSet::load_defaults();
         HighlightFile::new(
             "testdata/highlight_test.erb",
@@ -327,9 +469,9 @@ mod tests {
     #[cfg(feature = "default-syntaxes")]
     #[test]
     fn can_find_regions() {
-        let ss = SyntaxSet::load_defaults_nonewlines();
+        let ss = SyntaxSet::load_defaults_newlines();
         let mut state = ParseState::new(ss.find_syntax_by_extension("rb").unwrap());
-        let line = "lol =5+2";
+        let line = "lol =5+2\n";
         let ops = state.parse_line(line, &ss).expect("#[cfg(test)]").ops;
 
         let mut stack = ScopeStack::new();
@@ -350,7 +492,8 @@ mod tests {
             token_count += 1;
             println!("{:?} {}", s, stack);
         }
-        assert_eq!(token_count, 5);
+        // `lol `, `=`, `5`, `+`, `2`, and the newline.
+        assert_eq!(token_count, 6);
     }
 
     #[cfg(feature = "default-syntaxes")]
@@ -380,7 +523,7 @@ mod tests {
     #[cfg(all(feature = "default-syntaxes", feature = "default-themes"))]
     #[test]
     fn can_start_again_from_previous_state() {
-        let ss = SyntaxSet::load_defaults_nonewlines();
+        let ss = SyntaxSet::load_defaults_newlines();
         let ts = ThemeSet::load_defaults();
         let mut highlighter = HighlightLines::new(
             ss.find_syntax_by_extension("py").unwrap(),
@@ -409,5 +552,82 @@ mod tests {
         // using the first line's previous state
         assert!(highlighted_second_line.len() == 1);
         assert!(highlighted_second_line[0].0 == highlighted_first_line[0].0);
+    }
+}
+
+#[cfg(all(test, feature = "yaml-load"))]
+mod revised_tests {
+    use super::*;
+    use crate::highlighting::{Color, ScopeSelectors, StyleModifier, ThemeItem};
+    use crate::parsing::revised_line_set;
+    use std::str::FromStr;
+
+    fn theme() -> Theme {
+        let rule = |selector: &str, blue: u8| ThemeItem {
+            scope: ScopeSelectors::from_str(selector).expect("#[cfg(test)]"),
+            style: StyleModifier {
+                foreground: Some(Color {
+                    r: 0,
+                    g: 0,
+                    b: blue,
+                    a: 255,
+                }),
+                background: None,
+                font_style: None,
+            },
+            selection_foreground: None,
+        };
+        Theme {
+            scopes: vec![rule("meta.try", 1), rule("fallback.content", 2)],
+            ..Theme::default()
+        }
+    }
+
+    /// The branch line is taken back on the next, and the lines after it are
+    /// drawn from the reading the syntax settled on, not the one it dropped.
+    #[test]
+    fn a_line_a_fail_takes_back_does_not_colour_the_lines_after_it() {
+        let ss = revised_line_set();
+        let theme = theme();
+        let mut h = HighlightLines::new(&ss.syntaxes()[0], &theme);
+        for line in ["TRY\n", "FAIL\n", "x\n"] {
+            h.highlight_line(line, &ss).expect("#[cfg(test)]");
+        }
+        let (state, _) = h.state();
+        assert_eq!(state.path, ScopeStack::from_str("source.revised").unwrap());
+    }
+
+    /// Lines come back only once settled, as the syntax settled them.
+    #[test]
+    fn final_lines_come_back_settled() {
+        let ss = revised_line_set();
+        let theme = theme();
+        let mut h = HighlightLines::new(&ss.syntaxes()[0], &theme);
+        assert_eq!(h.highlight_line_final("TRY\n", &ss).unwrap(), Vec::new());
+        let lines = h.highlight_line_final("FAIL\n", &ss).unwrap();
+        assert_eq!(
+            lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+            ["TRY\n", "FAIL\n"]
+        );
+        let blues: Vec<u8> = lines[0]
+            .regions()
+            .iter()
+            .filter(|(_, text)| !text.trim().is_empty())
+            .map(|(style, _)| style.foreground.b)
+            .collect();
+        assert_eq!(blues, [2], "{:?}", lines[0]);
+        assert!(h.finish().is_empty());
+    }
+
+    /// A branch still open at the end of the text is read as it stands.
+    #[test]
+    fn finish_hands_back_what_is_still_held() {
+        let ss = revised_line_set();
+        let theme = theme();
+        let mut h = HighlightLines::new(&ss.syntaxes()[0], &theme);
+        assert!(h.highlight_line_final("TRY\n", &ss).unwrap().is_empty());
+        let rest = h.finish();
+        assert_eq!(rest.len(), 1);
+        assert_eq!(rest[0].text, "TRY\n");
     }
 }

@@ -21,7 +21,7 @@ fn main() {
         }";
     println!(
         "<head><title>{}</title><style>{}</style></head>",
-        &args[1], style
+        args[1], style
     );
     let theme = &ts.themes["base16-ocean.dark"];
     let c = theme.settings.background.unwrap_or(Color::WHITE);

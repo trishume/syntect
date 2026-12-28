@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::mem;
 use std::str::FromStr;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::de::{Deserialize, Deserializer, Error, Visitor};
 use serde::ser::{Serialize, Serializer};
@@ -25,26 +25,35 @@ pub enum ScopeError {
 /// [`MatchPower`]: struct.MatchPower.html
 pub const ATOM_LEN_BITS: u16 = 3;
 
-/// The global scope repo, exposed in case you want to minimize locking and unlocking.
-///
-/// Ths shouldn't be necessary for you to use. See the [`ScopeRepository`] docs.
-///
-/// [`ScopeRepository`]: struct.ScopeRepository.html
-#[deprecated(
-    since = "5.3.0",
-    note = "\
-    Deprecated in anticipation of removal in the next semver-breaking release under the \
-    justification that it's incredibly niche functionality to expose. If you rely on this \
-    functionality then please express your particular use-case in the github issue: \
-    https://github.com/trishume/syntect/issues/575\
-    "
-)]
-pub static SCOPE_REPO: LazyLock<Mutex<ScopeRepository>> =
+/// The repository every [`Scope`] is interned in. Reached through
+/// [`with_scope_repo`], which does not tie callers to how it is shared (#626).
+static SCOPE_REPO: LazyLock<Mutex<ScopeRepository>> =
     LazyLock::new(|| Mutex::new(ScopeRepository::new()));
 
 pub(crate) fn lock_global_scope_repo() -> MutexGuard<'static, ScopeRepository> {
-    #[allow(deprecated)]
-    SCOPE_REPO.lock().unwrap()
+    // An atom is a push and an insert, so what a panic elsewhere left is whole.
+    SCOPE_REPO.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs `f` with the repository every [`Scope`] is interned in, held for the
+/// whole call: building or reading back many scopes takes it once rather than
+/// once each, which is what `SCOPE_REPO` was public for (#575, #626).
+///
+/// `f` has to go through the repository it is given: anything else that builds
+/// or prints a scope, [`Scope::new`] and its `Debug` included, takes the same
+/// lock and would wait for `f` forever.
+///
+/// ```
+/// use syntect::parsing::with_scope_repo;
+///
+/// let names = with_scope_repo(|repo| {
+///     let scope = repo.build("source.rust meta.block").unwrap();
+///     repo.to_string(scope)
+/// });
+/// assert_eq!(names, "source.rust meta.block");
+/// ```
+pub fn with_scope_repo<R>(f: impl FnOnce(&mut ScopeRepository) -> R) -> R {
+    f(&mut lock_global_scope_repo())
 }
 
 /// A hierarchy of atoms with semi-standardized names used to accord semantic information to a
@@ -73,7 +82,8 @@ pub struct Scope {
 #[non_exhaustive]
 pub enum ParseScopeError {
     /// Due to a limitation of the current optimized internal representation
-    /// scopes can be at most 8 atoms long
+    /// scopes can be at most 8 atoms long. No longer given: a longer one is
+    /// cut to its first 8.
     #[error("Too long scope. Scopes can be at most 8 atoms long.")]
     TooLong,
     /// The internal representation uses 16 bits per atom, so if all scopes ever
@@ -85,12 +95,11 @@ pub enum ParseScopeError {
 /// The structure used to keep track of the mapping between scope atom numbers and their string
 /// names
 ///
-/// It is only exposed in case you want to lock [`SCOPE_REPO`] and then allocate a bunch of scopes
-/// at once without thrashing the lock. In general, you should just use [`Scope::new()`].
+/// It is only exposed so that [`with_scope_repo`] can build or read a bunch of scopes at once
+/// without thrashing the lock. In general, you should just use [`Scope::new()`].
 ///
 /// Only [`Scope`]s created by the same repository have valid comparison results.
 ///
-/// [`SCOPE_REPO`]: struct.SCOPE_REPO.html
 /// [`Scope::new()`]: struct.Scope.html#method.new
 /// [`Scope`]: struct.Scope.html
 #[derive(Debug)]
@@ -178,12 +187,15 @@ impl ScopeRepository {
         }
     }
 
+    /// # Errors
+    ///
+    /// `ParseScopeError::TooManyAtoms` once the repository holds 2^16-2 distinct atoms. A scope of more than 8 atoms keeps its first 8.
     pub fn build(&mut self, s: &str) -> Result<Scope, ParseScopeError> {
         if s.is_empty() {
             return Ok(Scope { a: 0, b: 0 });
         }
         // An empty component is not an atom, wherever it is.
-        // Upstream drops the trailing ones (`trim_end_matches('.')`) and interns
+        // This used to drop the trailing ones (`trim_end_matches('.')`) and intern
         // the rest, so `meta.annotation..identifier.java` came out three atoms
         // deep with an atom named "" in the middle and could never match
         // `meta.annotation.identifier.java`.
@@ -197,16 +209,19 @@ impl ScopeRepository {
         //
         // `syntax_test_java.java:10197` is the file: nine assertions asking for
         // `meta.annotation..identifier.java`, which ST passes and this failed.
-        let parts: Vec<usize> = s
-            .split('.')
-            .filter(|a| !a.is_empty())
-            .map(|a| self.atom_to_index(a))
-            .collect();
         // The internal representation supports at most 8 atoms (packed into
         // two u64 fields). Scopes with more atoms are silently truncated to
         // 8; the first 8 atoms still provide meaningful scope matching for
         // any realistic selector depth.
-        let len = parts.len().min(8);
+        let mut parts = [0; 8];
+        let mut len = 0;
+        for atom in s.split('.').filter(|a| !a.is_empty()) {
+            let index = self.atom_to_index(atom);
+            if let Some(part) = parts.get_mut(len) {
+                *part = index;
+                len += 1;
+            }
+        }
         pack_as_u16s(&parts[..len])
     }
 
@@ -251,6 +266,10 @@ impl Scope {
     /// Parses a `Scope` from a series of atoms separated by dot (`.`) characters
     ///
     /// Example: `Scope::new("meta.rails.controller")`
+    ///
+    /// # Errors
+    ///
+    /// `ParseScopeError::TooManyAtoms` once the repository holds 2^16-2 distinct atoms. A scope of more than 8 atoms keeps its first 8.
     pub fn new(s: &str) -> Result<Scope, ParseScopeError> {
         let mut repo = lock_global_scope_repo();
         repo.build(s.trim())
@@ -455,6 +474,10 @@ impl ScopeStack {
     /// Modifies this stack according to the operation given
     ///
     /// Use this to create a stack from a `Vec` of changes given by the parser.
+    ///
+    /// # Errors
+    ///
+    /// `ScopeError::NoClearedScopesToRestore` for a `Restore` with nothing cleared.
     pub fn apply(&mut self, op: &ScopeStackOp) -> Result<(), ScopeError> {
         self.apply_with_hook(op, |_, _| {})
     }
@@ -466,6 +489,10 @@ impl ScopeStack {
     ///
     /// [`apply`]: #method.apply
     /// [`BasicScopeStackOp`]: enum.BasicScopeStackOp.html
+    ///
+    /// # Errors
+    ///
+    /// `ScopeError::NoClearedScopesToRestore` for a `Restore` with nothing cleared.
     #[inline]
     pub fn apply_with_hook<F>(&mut self, op: &ScopeStackOp, mut hook: F) -> Result<(), ScopeError>
     where
@@ -570,28 +597,122 @@ impl ScopeStack {
     ///     .does_match(ScopeStack::from_str("a.b c.d e.f.g").unwrap().as_slice()),
     ///     None);
     /// ```
+    ///
+    /// Where the path can be found in the stack more than one way, the deepest
+    /// way counts, as Sublime Text scores it: `a b` on `a b a b` is the second
+    /// pair. A `>` in the path is the selector operator: see
+    /// [`ScopeSelector`](crate::highlighting::ScopeSelector).
     pub fn does_match(&self, stack: &[Scope]) -> Option<MatchPower> {
         // An empty path is a match of score 1. `ScopeSelector` already
         // returns that and does not call through. This method is public.
         if self.scopes.is_empty() {
             return Some(MatchPower(0o1u64 as f64));
         }
-        let mut sel_index: usize = 0;
-        let mut score: f64 = 0.0;
-        for (i, scope) in stack.iter().enumerate() {
-            let sel_scope = self.scopes[sel_index];
-            if sel_scope.is_prefix_of(*scope) {
-                let len = sel_scope.len();
-                // equivalent to score |= len << (ATOM_LEN_BITS*i) on a large unsigned
-                score += f64::from(len) * f64::from(ATOM_LEN_BITS * (i as u16)).exp2();
-                sel_index += 1;
-                if sel_index >= self.scopes.len() {
-                    return Some(MatchPower(score));
-                }
+        // Each scope as far down the stack as it can be, from the last: that
+        // finds a match whenever there is one, and the deepest. A `>` matches
+        // no scope a stack holds, so a path with one is asked again below
+        // only when this fails, and a match pays nothing for it.
+        let mut end = stack.len();
+        let mut score = 0.0;
+        for sel in self.scopes.iter().rev() {
+            let Some(at) = stack[..end]
+                .iter()
+                .rposition(|scope| sel.is_prefix_of(*scope))
+            else {
+                let child = *CHILD;
+                return match self.scopes.contains(&child) {
+                    true => self.does_match_with_children(stack, child),
+                    false => None,
+                };
+            };
+            score += atoms_at(sel.len(), at);
+            end = at;
+        }
+        Some(MatchPower(score))
+    }
+
+    /// [`does_match`](Self::does_match) for a path holding `>`.
+    ///
+    /// What each `>` means was asked of Sublime Text 4206 (`score_selector`):
+    /// between two scopes, one step down the stack each — `a > > b` is `b`
+    /// two below `a`; in front of the first, at least that many scopes above
+    /// it; after the last, at least that many below it; alone, that many steps
+    /// anywhere. Each step scores as one atom at the scope it steps onto.
+    fn does_match_with_children(&self, stack: &[Scope], child: Scope) -> Option<MatchPower> {
+        // Each scope of the path, with how many `>` stand in front of it.
+        let mut elements: Vec<(Scope, usize)> = Vec::new();
+        let mut run = 0;
+        for &token in &self.scopes {
+            if token == child {
+                run += 1;
+            } else {
+                elements.push((token, run));
+                run = 0;
             }
         }
-        None
+        let trailing = run;
+        let n = stack.len();
+        let steps = |to: usize, count: usize| -> f64 {
+            (to + 1 - count..=to).map(|depth| atoms_at(1, depth)).sum()
+        };
+        if elements.is_empty() {
+            // Steps alone count where they are deepest.
+            return (n > trailing).then(|| MatchPower(steps(n - 1, trailing)));
+        }
+        let m = elements.len();
+        // `reach[i * n + p]`: the path up to element `i` fits with `i` at `p`.
+        let mut reach = vec![false; m * n];
+        for (i, &(scope, before)) in elements.iter().enumerate() {
+            // Whether element `i - 1` fits somewhere above `p`.
+            let mut above = false;
+            for p in 0..n {
+                reach[i * n + p] = scope.is_prefix_of(stack[p])
+                    && match (i, before) {
+                        (0, _) => p >= before,
+                        (_, 0) => above,
+                        (_, k) => p >= k && reach[(i - 1) * n + p - k],
+                    };
+                above |= i > 0 && reach[(i - 1) * n + p];
+            }
+        }
+        // The deepest placement scores highest: the last element as far down
+        // as the `>` after it leave room for, and each before it likewise.
+        let mut p = (0..n.checked_sub(trailing)?)
+            .rev()
+            .find(|&p| reach[(m - 1) * n + p])?;
+        let mut score = match trailing {
+            0 => 0.0,
+            k => steps(p + k, k),
+        };
+        for i in (0..m).rev() {
+            let (scope, before) = elements[i];
+            score += atoms_at(scope.len(), p);
+            if before > 0 {
+                score += steps(p, before);
+            }
+            if i == 0 {
+                break;
+            }
+            p = match before {
+                0 => (0..p).rev().find(|&q| reach[(i - 1) * n + q])?,
+                k => p - k,
+            };
+        }
+        Some(MatchPower(score))
     }
+}
+
+/// The selector operator `>`, held in a selector's path as a scope of its own:
+/// what Sublime Text's build 4201 calls the child operator. No scope a parse
+/// pushes is named `>`, so a stack never holds it.
+pub(crate) static CHILD: LazyLock<Scope> =
+    LazyLock::new(|| Scope::new(">").expect("`>` is a scope name of one atom"));
+
+/// What `atoms` atoms of a selector matched at `depth` of a stack score:
+/// `atoms << (ATOM_LEN_BITS * depth)` on an unsigned too large to have.
+#[inline]
+pub(crate) fn atoms_at(atoms: u32, depth: usize) -> f64 {
+    f64::from(atoms) * f64::from(ATOM_LEN_BITS * (depth as u16)).exp2()
 }
 
 impl FromStr for ScopeStack {
@@ -794,5 +915,18 @@ mod tests {
                 .does_match(ScopeStack::from_str("a.b c.d e.f.g").unwrap().as_slice()),
             None
         );
+    }
+
+    #[test]
+    fn a_panic_with_the_repository_held_leaves_it_usable() {
+        let held = std::panic::catch_unwind(|| with_scope_repo(|_| panic!("a caller's own")));
+        assert!(held.is_err());
+        assert!(Scope::new("still.here").is_ok());
+    }
+
+    #[test]
+    fn a_scope_keeps_its_first_eight_atoms() {
+        let scope = Scope::new("a.b.c.d.e.f.g.h.i").unwrap();
+        assert_eq!(scope.build_string(), "a.b.c.d.e.f.g.h");
     }
 }

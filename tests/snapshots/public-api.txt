@@ -28,27 +28,49 @@ pub fn syntect::dumps::from_reader<T: serde_core::de::DeserializeOwned, R: std::
 pub fn syntect::dumps::from_uncompressed_data<T: serde_core::de::DeserializeOwned>(v: &[u8]) -> core::result::Result<T, syntect::dumps::DumpError>
 pub fn syntect::dumps::from_uncompressed_dump_file<T: serde_core::de::DeserializeOwned, P: core::convert::AsRef<std::path::Path>>(path: P) -> core::result::Result<T, syntect::dumps::DumpError>
 pub mod syntect::easy
+pub struct syntect::easy::FinalLine
+pub syntect::easy::FinalLine::ranges: alloc::vec::Vec<(syntect::highlighting::Style, core::ops::range::Range<usize>)>
+pub syntect::easy::FinalLine::text: alloc::string::String
+impl syntect::easy::FinalLine
+pub fn syntect::easy::FinalLine::regions(&self) -> alloc::vec::Vec<(syntect::highlighting::Style, &str)>
+impl core::clone::Clone for syntect::easy::FinalLine
+pub fn syntect::easy::FinalLine::clone(&self) -> syntect::easy::FinalLine
+impl core::cmp::Eq for syntect::easy::FinalLine
+impl core::cmp::PartialEq for syntect::easy::FinalLine
+pub fn syntect::easy::FinalLine::eq(&self, other: &syntect::easy::FinalLine) -> bool
+impl core::fmt::Debug for syntect::easy::FinalLine
+pub fn syntect::easy::FinalLine::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for syntect::easy::FinalLine
+impl core::marker::Freeze for syntect::easy::FinalLine
+impl core::marker::Send for syntect::easy::FinalLine
+impl core::marker::Sync for syntect::easy::FinalLine
+impl core::marker::Unpin for syntect::easy::FinalLine
+impl core::panic::unwind_safe::RefUnwindSafe for syntect::easy::FinalLine
+impl core::panic::unwind_safe::UnwindSafe for syntect::easy::FinalLine
 pub struct syntect::easy::HighlightFile<'a>
 pub syntect::easy::HighlightFile::highlight_lines: syntect::easy::HighlightLines<'a>
 pub syntect::easy::HighlightFile::reader: std::io::buffered::bufreader::BufReader<std::fs::File>
 impl<'a> syntect::easy::HighlightFile<'a>
 pub fn syntect::easy::HighlightFile<'a>::new<P: core::convert::AsRef<std::path::Path>>(path_obj: P, ss: &syntect::parsing::SyntaxSet, theme: &'a syntect::highlighting::Theme) -> std::io::error::Result<syntect::easy::HighlightFile<'a>>
 impl<'a> core::marker::Freeze for syntect::easy::HighlightFile<'a>
-impl<'a> !core::marker::Send for syntect::easy::HighlightFile<'a>
-impl<'a> !core::marker::Sync for syntect::easy::HighlightFile<'a>
+impl<'a> core::marker::Send for syntect::easy::HighlightFile<'a>
+impl<'a> core::marker::Sync for syntect::easy::HighlightFile<'a>
 impl<'a> core::marker::Unpin for syntect::easy::HighlightFile<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for syntect::easy::HighlightFile<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for syntect::easy::HighlightFile<'a>
 pub struct syntect::easy::HighlightLines<'a>
 impl<'a> syntect::easy::HighlightLines<'a>
+pub fn syntect::easy::HighlightLines<'a>::finish(&mut self) -> alloc::vec::Vec<syntect::easy::FinalLine>
 pub fn syntect::easy::HighlightLines<'a>::from_state(theme: &'a syntect::highlighting::Theme, highlight_state: syntect::highlighting::HighlightState, parse_state: syntect::parsing::ParseState) -> syntect::easy::HighlightLines<'a>
 pub fn syntect::easy::HighlightLines<'a>::highlight<'b>(&mut self, line: &'b str, syntax_set: &syntect::parsing::SyntaxSet) -> alloc::vec::Vec<(syntect::highlighting::Style, &'b str)>
 pub fn syntect::easy::HighlightLines<'a>::highlight_line<'b>(&mut self, line: &'b str, syntax_set: &syntect::parsing::SyntaxSet) -> core::result::Result<alloc::vec::Vec<(syntect::highlighting::Style, &'b str)>, syntect::Error>
+pub fn syntect::easy::HighlightLines<'a>::highlight_line_final(&mut self, line: &str, syntax_set: &syntect::parsing::SyntaxSet) -> core::result::Result<alloc::vec::Vec<syntect::easy::FinalLine>, syntect::Error>
+pub fn syntect::easy::HighlightLines<'a>::ignore_bad_patterns(&mut self, ignore: bool)
 pub fn syntect::easy::HighlightLines<'a>::new(syntax: &syntect::parsing::SyntaxReference, theme: &'a syntect::highlighting::Theme) -> syntect::easy::HighlightLines<'a>
 pub fn syntect::easy::HighlightLines<'a>::state(self) -> (syntect::highlighting::HighlightState, syntect::parsing::ParseState)
 impl<'a> core::marker::Freeze for syntect::easy::HighlightLines<'a>
-impl<'a> !core::marker::Send for syntect::easy::HighlightLines<'a>
-impl<'a> !core::marker::Sync for syntect::easy::HighlightLines<'a>
+impl<'a> core::marker::Send for syntect::easy::HighlightLines<'a>
+impl<'a> core::marker::Sync for syntect::easy::HighlightLines<'a>
 impl<'a> core::marker::Unpin for syntect::easy::HighlightLines<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for syntect::easy::HighlightLines<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for syntect::easy::HighlightLines<'a>
@@ -81,12 +103,40 @@ impl<'a> core::marker::Unpin for syntect::easy::ScopeRegionIterator<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for syntect::easy::ScopeRegionIterator<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for syntect::easy::ScopeRegionIterator<'a>
 pub mod syntect::highlighting
+pub enum syntect::highlighting::CornerStyle
+pub syntect::highlighting::CornerStyle::Cut
+pub syntect::highlighting::CornerStyle::Round
+pub syntect::highlighting::CornerStyle::Square
+impl core::clone::Clone for syntect::highlighting::CornerStyle
+pub fn syntect::highlighting::CornerStyle::clone(&self) -> syntect::highlighting::CornerStyle
+impl core::cmp::Eq for syntect::highlighting::CornerStyle
+impl core::cmp::PartialEq for syntect::highlighting::CornerStyle
+pub fn syntect::highlighting::CornerStyle::eq(&self, other: &syntect::highlighting::CornerStyle) -> bool
+impl core::fmt::Debug for syntect::highlighting::CornerStyle
+pub fn syntect::highlighting::CornerStyle::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for syntect::highlighting::CornerStyle
+impl core::marker::StructuralPartialEq for syntect::highlighting::CornerStyle
+impl core::str::traits::FromStr for syntect::highlighting::CornerStyle
+pub type syntect::highlighting::CornerStyle::Err = syntect::highlighting::ParseThemeError
+pub fn syntect::highlighting::CornerStyle::from_str(s: &str) -> core::result::Result<syntect::highlighting::CornerStyle, Self::Err>
+impl serde_core::ser::Serialize for syntect::highlighting::CornerStyle
+pub fn syntect::highlighting::CornerStyle::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for syntect::highlighting::CornerStyle
+pub fn syntect::highlighting::CornerStyle::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Freeze for syntect::highlighting::CornerStyle
+impl core::marker::Send for syntect::highlighting::CornerStyle
+impl core::marker::Sync for syntect::highlighting::CornerStyle
+impl core::marker::Unpin for syntect::highlighting::CornerStyle
+impl core::panic::unwind_safe::RefUnwindSafe for syntect::highlighting::CornerStyle
+impl core::panic::unwind_safe::UnwindSafe for syntect::highlighting::CornerStyle
 #[non_exhaustive] pub enum syntect::highlighting::ParseThemeError
 pub syntect::highlighting::ParseThemeError::ColorShemeScopeIsNotObject
 pub syntect::highlighting::ParseThemeError::ColorShemeSettingsIsNotObject
 pub syntect::highlighting::ParseThemeError::DuplicateSettings
 pub syntect::highlighting::ParseThemeError::IncorrectColor
+pub syntect::highlighting::ParseThemeError::IncorrectCornerStyle
 pub syntect::highlighting::ParseThemeError::IncorrectFontStyle(alloc::string::String)
+pub syntect::highlighting::ParseThemeError::IncorrectPixels
 pub syntect::highlighting::ParseThemeError::IncorrectSettings
 pub syntect::highlighting::ParseThemeError::IncorrectSyntax
 pub syntect::highlighting::ParseThemeError::IncorrectUnderlineOption
@@ -188,7 +238,10 @@ impl core::panic::unwind_safe::UnwindSafe for syntect::highlighting::Color
 pub struct syntect::highlighting::FontStyle
 impl syntect::highlighting::FontStyle
 pub const syntect::highlighting::FontStyle::BOLD: Self
+pub const syntect::highlighting::FontStyle::GLOW: Self
 pub const syntect::highlighting::FontStyle::ITALIC: Self
+pub const syntect::highlighting::FontStyle::SQUIGGLY_UNDERLINE: Self
+pub const syntect::highlighting::FontStyle::STIPPLED_UNDERLINE: Self
 pub const syntect::highlighting::FontStyle::UNDERLINE: Self
 pub const fn syntect::highlighting::FontStyle::all() -> Self
 pub const fn syntect::highlighting::FontStyle::bits(&self) -> u8
@@ -312,6 +365,7 @@ pub fn syntect::highlighting::Highlighter<'a>::get_default(&self) -> syntect::hi
 pub fn syntect::highlighting::Highlighter<'a>::new(theme: &'a syntect::highlighting::Theme) -> syntect::highlighting::Highlighter<'a>
 pub fn syntect::highlighting::Highlighter<'a>::style_for_stack(&self, stack: &[syntect::parsing::Scope]) -> syntect::highlighting::Style
 pub fn syntect::highlighting::Highlighter<'a>::style_mod_for_stack(&self, path: &[syntect::parsing::Scope]) -> syntect::highlighting::StyleModifier
+pub fn syntect::highlighting::Highlighter<'a>::theme(&self) -> &'a syntect::highlighting::Theme
 impl<'a> core::fmt::Debug for syntect::highlighting::Highlighter<'a>
 pub fn syntect::highlighting::Highlighter<'a>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a> core::marker::Freeze for syntect::highlighting::Highlighter<'a>
@@ -393,9 +447,9 @@ impl core::marker::Unpin for syntect::highlighting::ScopeSelectors
 impl core::panic::unwind_safe::RefUnwindSafe for syntect::highlighting::ScopeSelectors
 impl core::panic::unwind_safe::UnwindSafe for syntect::highlighting::ScopeSelectors
 pub struct syntect::highlighting::ScoredStyle
-pub syntect::highlighting::ScoredStyle::background: (syntect::parsing::MatchPower, syntect::highlighting::Color)
-pub syntect::highlighting::ScoredStyle::font_style: (syntect::parsing::MatchPower, syntect::highlighting::FontStyle)
-pub syntect::highlighting::ScoredStyle::foreground: (syntect::parsing::MatchPower, syntect::highlighting::Color)
+pub syntect::highlighting::ScoredStyle::background: (syntect::parsing::MatchPower, u32, syntect::highlighting::Color)
+pub syntect::highlighting::ScoredStyle::font_style: (syntect::parsing::MatchPower, u32, syntect::highlighting::FontStyle)
+pub syntect::highlighting::ScoredStyle::foreground: (syntect::parsing::MatchPower, u32, syntect::highlighting::Color)
 impl core::clone::Clone for syntect::highlighting::ScoredStyle
 pub fn syntect::highlighting::ScoredStyle::clone(&self) -> syntect::highlighting::ScoredStyle
 impl core::cmp::Eq for syntect::highlighting::ScoredStyle
@@ -410,6 +464,22 @@ impl core::marker::Sync for syntect::highlighting::ScoredStyle
 impl core::marker::Unpin for syntect::highlighting::ScoredStyle
 impl core::panic::unwind_safe::RefUnwindSafe for syntect::highlighting::ScoredStyle
 impl core::panic::unwind_safe::UnwindSafe for syntect::highlighting::ScoredStyle
+pub struct syntect::highlighting::SelectorIndex<T>
+impl<T: core::marker::Copy> syntect::highlighting::SelectorIndex<T>
+pub fn syntect::highlighting::SelectorIndex<T>::matching(&self, stack: &[syntect::parsing::Scope]) -> alloc::vec::Vec<(syntect::parsing::MatchPower, usize)>
+pub fn syntect::highlighting::SelectorIndex<T>::new<'a>(rules: impl core::iter::traits::collect::IntoIterator<Item = (&'a syntect::highlighting::ScopeSelectors, T)>) -> syntect::highlighting::SelectorIndex<T>
+impl<T: core::clone::Clone> core::clone::Clone for syntect::highlighting::SelectorIndex<T>
+pub fn syntect::highlighting::SelectorIndex<T>::clone(&self) -> syntect::highlighting::SelectorIndex<T>
+impl<T: core::fmt::Debug> core::fmt::Debug for syntect::highlighting::SelectorIndex<T>
+pub fn syntect::highlighting::SelectorIndex<T>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T> core::default::Default for syntect::highlighting::SelectorIndex<T>
+pub fn syntect::highlighting::SelectorIndex<T>::default() -> Self
+impl<T> core::marker::Freeze for syntect::highlighting::SelectorIndex<T>
+impl<T> core::marker::Send for syntect::highlighting::SelectorIndex<T> where T: core::marker::Send
+impl<T> core::marker::Sync for syntect::highlighting::SelectorIndex<T> where T: core::marker::Sync
+impl<T> core::marker::Unpin for syntect::highlighting::SelectorIndex<T> where T: core::marker::Unpin
+impl<T> core::panic::unwind_safe::RefUnwindSafe for syntect::highlighting::SelectorIndex<T> where T: core::panic::unwind_safe::RefUnwindSafe
+impl<T> core::panic::unwind_safe::UnwindSafe for syntect::highlighting::SelectorIndex<T> where T: core::panic::unwind_safe::UnwindSafe
 pub struct syntect::highlighting::Style
 pub syntect::highlighting::Style::background: syntect::highlighting::Color
 pub syntect::highlighting::Style::font_style: syntect::highlighting::FontStyle
@@ -471,6 +541,7 @@ pub syntect::highlighting::Theme::author: core::option::Option<alloc::string::St
 pub syntect::highlighting::Theme::name: core::option::Option<alloc::string::String>
 pub syntect::highlighting::Theme::scopes: alloc::vec::Vec<syntect::highlighting::ThemeItem>
 pub syntect::highlighting::Theme::settings: syntect::highlighting::ThemeSettings
+pub syntect::highlighting::Theme::warnings: alloc::vec::Vec<alloc::string::String>
 impl core::clone::Clone for syntect::highlighting::Theme
 pub fn syntect::highlighting::Theme::clone(&self) -> syntect::highlighting::Theme
 impl core::cmp::PartialEq for syntect::highlighting::Theme
@@ -492,6 +563,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for syntect::highlighting::Theme
 impl core::panic::unwind_safe::UnwindSafe for syntect::highlighting::Theme
 pub struct syntect::highlighting::ThemeItem
 pub syntect::highlighting::ThemeItem::scope: syntect::highlighting::ScopeSelectors
+pub syntect::highlighting::ThemeItem::selection_foreground: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeItem::style: syntect::highlighting::StyleModifier
 impl core::clone::Clone for syntect::highlighting::ThemeItem
 pub fn syntect::highlighting::ThemeItem::clone(&self) -> syntect::highlighting::ThemeItem
@@ -523,6 +595,8 @@ pub fn syntect::highlighting::ThemeSet::load_from_reader<R: std::io::BufRead + s
 pub fn syntect::highlighting::ThemeSet::new() -> syntect::highlighting::ThemeSet
 impl syntect::highlighting::ThemeSet
 pub fn syntect::highlighting::ThemeSet::load_defaults() -> syntect::highlighting::ThemeSet
+impl core::clone::Clone for syntect::highlighting::ThemeSet
+pub fn syntect::highlighting::ThemeSet::clone(&self) -> syntect::highlighting::ThemeSet
 impl core::default::Default for syntect::highlighting::ThemeSet
 pub fn syntect::highlighting::ThemeSet::default() -> syntect::highlighting::ThemeSet
 impl core::fmt::Debug for syntect::highlighting::ThemeSet
@@ -541,6 +615,11 @@ pub struct syntect::highlighting::ThemeSettings
 pub syntect::highlighting::ThemeSettings::accent: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::active_guide: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::background: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::block_caret: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::block_caret_border: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::block_caret_corner_radius: core::option::Option<f64>
+pub syntect::highlighting::ThemeSettings::block_caret_corner_style: core::option::Option<syntect::highlighting::CornerStyle>
+pub syntect::highlighting::ThemeSettings::block_caret_underline: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::bracket_contents_foreground: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::bracket_contents_options: core::option::Option<syntect::highlighting::UnderlineOption>
 pub syntect::highlighting::ThemeSettings::brackets_background: core::option::Option<syntect::highlighting::Color>
@@ -549,22 +628,39 @@ pub syntect::highlighting::ThemeSettings::brackets_options: core::option::Option
 pub syntect::highlighting::ThemeSettings::caret: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::find_highlight: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::find_highlight_foreground: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::fold_marker: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::foreground: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::guide: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::gutter: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::gutter_foreground: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::gutter_foreground_highlight: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::highlight: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::implicit_selection_foreground: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::inactive_selection: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::inactive_selection_border: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::inactive_selection_foreground: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::invisibles: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::line_diff_added: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::line_diff_deleted: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::line_diff_modified: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::line_diff_width: core::option::Option<f64>
 pub syntect::highlighting::ThemeSettings::line_highlight: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::minimap_border: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::misspelling: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::phantom_css: core::option::Option<alloc::string::String>
 pub syntect::highlighting::ThemeSettings::popup_css: core::option::Option<alloc::string::String>
+pub syntect::highlighting::ThemeSettings::rulers: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::scroll_highlight: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::scroll_selected_highlight: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::selection: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::selection_border: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::selection_border_width: core::option::Option<f64>
+pub syntect::highlighting::ThemeSettings::selection_corner_radius: core::option::Option<f64>
+pub syntect::highlighting::ThemeSettings::selection_corner_style: core::option::Option<syntect::highlighting::CornerStyle>
 pub syntect::highlighting::ThemeSettings::selection_foreground: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::shadow: core::option::Option<syntect::highlighting::Color>
+pub syntect::highlighting::ThemeSettings::shadow_width: core::option::Option<f64>
+pub syntect::highlighting::ThemeSettings::sheet_css: core::option::Option<alloc::string::String>
 pub syntect::highlighting::ThemeSettings::stack_guide: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::tags_foreground: core::option::Option<syntect::highlighting::Color>
 pub syntect::highlighting::ThemeSettings::tags_options: core::option::Option<syntect::highlighting::UnderlineOption>
@@ -629,19 +725,19 @@ impl core::panic::unwind_safe::UnwindSafe for syntect::html::IncludeBackground
 pub struct syntect::html::ClassedHTMLGenerator<'a>
 impl<'a> syntect::html::ClassedHTMLGenerator<'a>
 pub fn syntect::html::ClassedHTMLGenerator<'a>::finalize(self) -> alloc::string::String
+pub fn syntect::html::ClassedHTMLGenerator<'a>::ignore_bad_patterns(&mut self, ignore: bool)
 pub fn syntect::html::ClassedHTMLGenerator<'a>::new(syntax_reference: &'a syntect::parsing::SyntaxReference, syntax_set: &'a syntect::parsing::SyntaxSet) -> syntect::html::ClassedHTMLGenerator<'a>
 pub fn syntect::html::ClassedHTMLGenerator<'a>::new_with_class_style(syntax_reference: &'a syntect::parsing::SyntaxReference, syntax_set: &'a syntect::parsing::SyntaxSet, style: syntect::html::ClassStyle) -> syntect::html::ClassedHTMLGenerator<'a>
-pub fn syntect::html::ClassedHTMLGenerator<'a>::parse_html_for_line(&mut self, line: &str)
 pub fn syntect::html::ClassedHTMLGenerator<'a>::parse_html_for_line_which_includes_newline(&mut self, line: &str) -> core::result::Result<(), syntect::Error>
 impl<'a> core::marker::Freeze for syntect::html::ClassedHTMLGenerator<'a>
-impl<'a> !core::marker::Send for syntect::html::ClassedHTMLGenerator<'a>
-impl<'a> !core::marker::Sync for syntect::html::ClassedHTMLGenerator<'a>
+impl<'a> core::marker::Send for syntect::html::ClassedHTMLGenerator<'a>
+impl<'a> core::marker::Sync for syntect::html::ClassedHTMLGenerator<'a>
 impl<'a> core::marker::Unpin for syntect::html::ClassedHTMLGenerator<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for syntect::html::ClassedHTMLGenerator<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for syntect::html::ClassedHTMLGenerator<'a>
 pub fn syntect::html::append_highlighted_html_for_styled_line(v: &[(syntect::highlighting::Style, &str)], bg: syntect::html::IncludeBackground, s: &mut alloc::string::String) -> core::result::Result<(), syntect::Error>
 pub fn syntect::html::css_for_theme(theme: &syntect::highlighting::Theme) -> alloc::string::String
-pub fn syntect::html::css_for_theme_with_class_style(theme: &syntect::highlighting::Theme, style: syntect::html::ClassStyle) -> core::result::Result<alloc::string::String, syntect::Error>
+pub fn syntect::html::css_for_theme_with_class_style(theme: &syntect::highlighting::Theme, style: syntect::html::ClassStyle) -> alloc::string::String
 pub fn syntect::html::highlighted_html_for_file<P: core::convert::AsRef<std::path::Path>>(path: P, ss: &syntect::parsing::SyntaxSet, theme: &syntect::highlighting::Theme) -> core::result::Result<alloc::string::String, syntect::Error>
 pub fn syntect::html::highlighted_html_for_string(s: &str, ss: &syntect::parsing::SyntaxSet, syntax: &syntect::parsing::SyntaxReference, theme: &syntect::highlighting::Theme) -> core::result::Result<alloc::string::String, syntect::Error>
 pub fn syntect::html::line_tokens_to_classed_spans(line: &str, ops: &[(usize, syntect::parsing::ScopeStackOp)], style: syntect::html::ClassStyle, stack: &mut syntect::parsing::ScopeStack) -> core::result::Result<(alloc::string::String, isize), syntect::Error>
@@ -691,7 +787,7 @@ pub syntect::parsing::syntax_definition::MatchOperation::Branch::name: alloc::st
 pub syntect::parsing::syntax_definition::MatchOperation::Branch::pop_count: usize
 pub syntect::parsing::syntax_definition::MatchOperation::Embed
 pub syntect::parsing::syntax_definition::MatchOperation::Embed::contexts: alloc::vec::Vec<syntect::parsing::syntax_definition::ContextReference>
-pub syntect::parsing::syntax_definition::MatchOperation::Embed::escape: syntect::parsing::syntax_definition::EscapeInfo
+pub syntect::parsing::syntax_definition::MatchOperation::Embed::escape: alloc::boxed::Box<syntect::parsing::syntax_definition::EscapeInfo>
 pub syntect::parsing::syntax_definition::MatchOperation::Embed::pop_count: usize
 pub syntect::parsing::syntax_definition::MatchOperation::Fail(alloc::string::String)
 pub syntect::parsing::syntax_definition::MatchOperation::None
@@ -714,7 +810,7 @@ impl serde_core::ser::Serialize for syntect::parsing::syntax_definition::MatchOp
 pub fn syntect::parsing::syntax_definition::MatchOperation::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::syntax_definition::MatchOperation
 pub fn syntect::parsing::syntax_definition::MatchOperation::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl !core::marker::Freeze for syntect::parsing::syntax_definition::MatchOperation
+impl core::marker::Freeze for syntect::parsing::syntax_definition::MatchOperation
 impl core::marker::Send for syntect::parsing::syntax_definition::MatchOperation
 impl core::marker::Sync for syntect::parsing::syntax_definition::MatchOperation
 impl core::marker::Unpin for syntect::parsing::syntax_definition::MatchOperation
@@ -736,7 +832,7 @@ impl serde_core::ser::Serialize for syntect::parsing::syntax_definition::Pattern
 pub fn syntect::parsing::syntax_definition::Pattern::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::syntax_definition::Pattern
 pub fn syntect::parsing::syntax_definition::Pattern::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl !core::marker::Freeze for syntect::parsing::syntax_definition::Pattern
+impl core::marker::Freeze for syntect::parsing::syntax_definition::Pattern
 impl core::marker::Send for syntect::parsing::syntax_definition::Pattern
 impl core::marker::Sync for syntect::parsing::syntax_definition::Pattern
 impl core::marker::Unpin for syntect::parsing::syntax_definition::Pattern
@@ -810,7 +906,7 @@ impl serde_core::ser::Serialize for syntect::parsing::syntax_definition::EscapeI
 pub fn syntect::parsing::syntax_definition::EscapeInfo::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::syntax_definition::EscapeInfo
 pub fn syntect::parsing::syntax_definition::EscapeInfo::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl !core::marker::Freeze for syntect::parsing::syntax_definition::EscapeInfo
+impl core::marker::Freeze for syntect::parsing::syntax_definition::EscapeInfo
 impl core::marker::Send for syntect::parsing::syntax_definition::EscapeInfo
 impl core::marker::Sync for syntect::parsing::syntax_definition::EscapeInfo
 impl core::marker::Unpin for syntect::parsing::syntax_definition::EscapeInfo
@@ -820,8 +916,8 @@ pub struct syntect::parsing::syntax_definition::MatchIter<'a>
 impl<'a> core::fmt::Debug for syntect::parsing::syntax_definition::MatchIter<'a>
 pub fn syntect::parsing::syntax_definition::MatchIter<'a>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a> core::iter::traits::iterator::Iterator for syntect::parsing::syntax_definition::MatchIter<'a>
-pub type syntect::parsing::syntax_definition::MatchIter<'a>::Item = (&'a syntect::parsing::syntax_definition::Context, usize)
-pub fn syntect::parsing::syntax_definition::MatchIter<'a>::next(&mut self) -> core::option::Option<(&'a syntect::parsing::syntax_definition::Context, usize)>
+pub type syntect::parsing::syntax_definition::MatchIter<'a>::Item = core::result::Result<(&'a syntect::parsing::syntax_definition::Context, usize), syntect::parsing::ParsingError>
+pub fn syntect::parsing::syntax_definition::MatchIter<'a>::next(&mut self) -> core::option::Option<Self::Item>
 impl<'a> core::marker::Freeze for syntect::parsing::syntax_definition::MatchIter<'a>
 impl<'a> core::marker::Send for syntect::parsing::syntax_definition::MatchIter<'a>
 impl<'a> core::marker::Sync for syntect::parsing::syntax_definition::MatchIter<'a>
@@ -834,7 +930,7 @@ pub syntect::parsing::syntax_definition::MatchPattern::has_captures: bool
 pub syntect::parsing::syntax_definition::MatchPattern::operation: syntect::parsing::syntax_definition::MatchOperation
 pub syntect::parsing::syntax_definition::MatchPattern::regex: syntect::parsing::Regex
 pub syntect::parsing::syntax_definition::MatchPattern::scope: alloc::vec::Vec<syntect::parsing::Scope>
-pub syntect::parsing::syntax_definition::MatchPattern::with_prototype: core::option::Option<syntect::parsing::syntax_definition::ContextReference>
+pub syntect::parsing::syntax_definition::MatchPattern::with_prototype: core::option::Option<alloc::boxed::Box<syntect::parsing::syntax_definition::ContextReference>>
 impl syntect::parsing::syntax_definition::MatchPattern
 pub fn syntect::parsing::syntax_definition::MatchPattern::new(has_captures: bool, regex_str: alloc::string::String, scope: alloc::vec::Vec<syntect::parsing::Scope>, captures: core::option::Option<syntect::parsing::syntax_definition::CaptureMapping>, operation: syntect::parsing::syntax_definition::MatchOperation, with_prototype: core::option::Option<syntect::parsing::syntax_definition::ContextReference>) -> syntect::parsing::syntax_definition::MatchPattern
 pub fn syntect::parsing::syntax_definition::MatchPattern::regex(&self) -> &syntect::parsing::Regex
@@ -851,7 +947,7 @@ impl serde_core::ser::Serialize for syntect::parsing::syntax_definition::MatchPa
 pub fn syntect::parsing::syntax_definition::MatchPattern::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::syntax_definition::MatchPattern
 pub fn syntect::parsing::syntax_definition::MatchPattern::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl !core::marker::Freeze for syntect::parsing::syntax_definition::MatchPattern
+impl core::marker::Freeze for syntect::parsing::syntax_definition::MatchPattern
 impl core::marker::Send for syntect::parsing::syntax_definition::MatchPattern
 impl core::marker::Sync for syntect::parsing::syntax_definition::MatchPattern
 impl core::marker::Unpin for syntect::parsing::syntax_definition::MatchPattern
@@ -868,7 +964,8 @@ pub syntect::parsing::syntax_definition::SyntaxDefinition::scope: syntect::parsi
 pub syntect::parsing::syntax_definition::SyntaxDefinition::variables: std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>
 pub syntect::parsing::syntax_definition::SyntaxDefinition::version: u32
 impl syntect::parsing::syntax_definition::SyntaxDefinition
-pub fn syntect::parsing::syntax_definition::SyntaxDefinition::load_from_str(s: &str, lines_include_newline: bool, fallback_name: core::option::Option<&str>) -> core::result::Result<syntect::parsing::syntax_definition::SyntaxDefinition, syntect::parsing::ParseSyntaxError>
+pub fn syntect::parsing::syntax_definition::SyntaxDefinition::load_from_str(s: &str, fallback_name: core::option::Option<&str>) -> core::result::Result<syntect::parsing::syntax_definition::SyntaxDefinition, syntect::parsing::ParseSyntaxError>
+pub fn syntect::parsing::syntax_definition::SyntaxDefinition::load_with_warnings(s: &str, fallback_name: core::option::Option<&str>) -> core::result::Result<(syntect::parsing::syntax_definition::SyntaxDefinition, alloc::vec::Vec<alloc::string::String>), syntect::parsing::ParseSyntaxError>
 impl core::clone::Clone for syntect::parsing::syntax_definition::SyntaxDefinition
 pub fn syntect::parsing::syntax_definition::SyntaxDefinition::clone(&self) -> syntect::parsing::syntax_definition::SyntaxDefinition
 impl core::cmp::Eq for syntect::parsing::syntax_definition::SyntaxDefinition
@@ -953,6 +1050,7 @@ pub syntect::parsing::ParseSyntaxError::MainMissing
 pub syntect::parsing::ParseSyntaxError::MissingMandatoryKey(&'static str)
 pub syntect::parsing::ParseSyntaxError::RegexCompileError(alloc::string::String, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)>)
 pub syntect::parsing::ParseSyntaxError::TypeMismatch
+pub syntect::parsing::ParseSyntaxError::VariableCycle(alloc::string::String)
 impl core::error::Error for syntect::parsing::ParseSyntaxError
 pub fn syntect::parsing::ParseSyntaxError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for syntect::parsing::ParseSyntaxError
@@ -967,8 +1065,12 @@ impl !core::panic::unwind_safe::RefUnwindSafe for syntect::parsing::ParseSyntaxE
 impl !core::panic::unwind_safe::UnwindSafe for syntect::parsing::ParseSyntaxError
 #[non_exhaustive] pub enum syntect::parsing::ParsingError
 pub syntect::parsing::ParsingError::BadMatchIndex(usize)
+pub syntect::parsing::ParsingError::CorruptLazyContexts(alloc::string::String)
 pub syntect::parsing::ParsingError::MissingContext(syntect::parsing::syntax_definition::ContextId)
 pub syntect::parsing::ParsingError::MissingMainContext
+pub syntect::parsing::ParsingError::RegexCompile
+pub syntect::parsing::ParsingError::RegexCompile::error: alloc::string::String
+pub syntect::parsing::ParsingError::RegexCompile::pattern: alloc::string::String
 pub syntect::parsing::ParsingError::TimeLimitExceeded
 pub syntect::parsing::ParsingError::TimeLimitExceeded::timeout: core::time::Duration
 pub syntect::parsing::ParsingError::TokenLimitExceeded
@@ -1022,6 +1124,29 @@ impl core::marker::Sync for syntect::parsing::ScopeStackOp
 impl core::marker::Unpin for syntect::parsing::ScopeStackOp
 impl core::panic::unwind_safe::RefUnwindSafe for syntect::parsing::ScopeStackOp
 impl core::panic::unwind_safe::UnwindSafe for syntect::parsing::ScopeStackOp
+pub struct syntect::parsing::LineOps
+impl syntect::parsing::LineOps
+pub fn syntect::parsing::LineOps::into_vec(self) -> alloc::vec::Vec<(usize, syntect::parsing::ScopeStackOp)>
+pub fn syntect::parsing::LineOps::is_empty(&self) -> bool
+pub fn syntect::parsing::LineOps::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = (usize, syntect::parsing::ScopeStackOp)> + core::clone::Clone + '_
+pub fn syntect::parsing::LineOps::len(&self) -> usize
+impl core::clone::Clone for syntect::parsing::LineOps
+pub fn syntect::parsing::LineOps::clone(&self) -> syntect::parsing::LineOps
+impl core::cmp::Eq for syntect::parsing::LineOps
+impl core::cmp::PartialEq for syntect::parsing::LineOps
+pub fn syntect::parsing::LineOps::eq(&self, other: &syntect::parsing::LineOps) -> bool
+impl core::convert::From<alloc::vec::Vec<(usize, syntect::parsing::ScopeStackOp)>> for syntect::parsing::LineOps
+pub fn syntect::parsing::LineOps::from(rest: alloc::vec::Vec<(usize, syntect::parsing::ScopeStackOp)>) -> syntect::parsing::LineOps
+impl core::default::Default for syntect::parsing::LineOps
+pub fn syntect::parsing::LineOps::default() -> syntect::parsing::LineOps
+impl core::fmt::Debug for syntect::parsing::LineOps
+pub fn syntect::parsing::LineOps::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for syntect::parsing::LineOps
+impl core::marker::Send for syntect::parsing::LineOps
+impl core::marker::Sync for syntect::parsing::LineOps
+impl core::marker::Unpin for syntect::parsing::LineOps
+impl core::panic::unwind_safe::RefUnwindSafe for syntect::parsing::LineOps
+impl core::panic::unwind_safe::UnwindSafe for syntect::parsing::LineOps
 pub struct syntect::parsing::MatchPower(pub f64)
 impl core::clone::Clone for syntect::parsing::MatchPower
 pub fn syntect::parsing::MatchPower::clone(&self) -> syntect::parsing::MatchPower
@@ -1042,12 +1167,32 @@ impl core::marker::Sync for syntect::parsing::MatchPower
 impl core::marker::Unpin for syntect::parsing::MatchPower
 impl core::panic::unwind_safe::RefUnwindSafe for syntect::parsing::MatchPower
 impl core::panic::unwind_safe::UnwindSafe for syntect::parsing::MatchPower
+pub struct syntect::parsing::PackedLineOutput
+pub syntect::parsing::PackedLineOutput::ops: syntect::parsing::LineOps
+pub syntect::parsing::PackedLineOutput::replayed: alloc::vec::Vec<(usize, alloc::vec::Vec<(usize, syntect::parsing::ScopeStackOp)>)>
+pub syntect::parsing::PackedLineOutput::warnings: alloc::vec::Vec<alloc::string::String>
+impl core::clone::Clone for syntect::parsing::PackedLineOutput
+pub fn syntect::parsing::PackedLineOutput::clone(&self) -> syntect::parsing::PackedLineOutput
+impl core::convert::From<syntect::parsing::PackedLineOutput> for syntect::parsing::ParseLineOutput
+pub fn syntect::parsing::ParseLineOutput::from(output: syntect::parsing::PackedLineOutput) -> syntect::parsing::ParseLineOutput
+impl core::default::Default for syntect::parsing::PackedLineOutput
+pub fn syntect::parsing::PackedLineOutput::default() -> syntect::parsing::PackedLineOutput
+impl core::fmt::Debug for syntect::parsing::PackedLineOutput
+pub fn syntect::parsing::PackedLineOutput::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for syntect::parsing::PackedLineOutput
+impl core::marker::Send for syntect::parsing::PackedLineOutput
+impl core::marker::Sync for syntect::parsing::PackedLineOutput
+impl core::marker::Unpin for syntect::parsing::PackedLineOutput
+impl core::panic::unwind_safe::RefUnwindSafe for syntect::parsing::PackedLineOutput
+impl core::panic::unwind_safe::UnwindSafe for syntect::parsing::PackedLineOutput
 pub struct syntect::parsing::ParseLineOutput
 pub syntect::parsing::ParseLineOutput::ops: alloc::vec::Vec<(usize, syntect::parsing::ScopeStackOp)>
 pub syntect::parsing::ParseLineOutput::replayed: alloc::vec::Vec<(usize, alloc::vec::Vec<(usize, syntect::parsing::ScopeStackOp)>)>
 pub syntect::parsing::ParseLineOutput::warnings: alloc::vec::Vec<alloc::string::String>
 impl core::clone::Clone for syntect::parsing::ParseLineOutput
 pub fn syntect::parsing::ParseLineOutput::clone(&self) -> syntect::parsing::ParseLineOutput
+impl core::convert::From<syntect::parsing::PackedLineOutput> for syntect::parsing::ParseLineOutput
+pub fn syntect::parsing::ParseLineOutput::from(output: syntect::parsing::PackedLineOutput) -> syntect::parsing::ParseLineOutput
 impl core::default::Default for syntect::parsing::ParseLineOutput
 pub fn syntect::parsing::ParseLineOutput::default() -> syntect::parsing::ParseLineOutput
 impl core::fmt::Debug for syntect::parsing::ParseLineOutput
@@ -1060,13 +1205,18 @@ impl core::panic::unwind_safe::RefUnwindSafe for syntect::parsing::ParseLineOutp
 impl core::panic::unwind_safe::UnwindSafe for syntect::parsing::ParseLineOutput
 pub struct syntect::parsing::ParseState
 impl syntect::parsing::ParseState
+pub fn syntect::parsing::ParseState::ignore_bad_patterns(&mut self, ignore: bool)
 pub fn syntect::parsing::ParseState::is_equivalent_to(&self, other: &syntect::parsing::ParseState) -> bool
+pub fn syntect::parsing::ParseState::is_inert(&self, syntax_set: &syntect::parsing::SyntaxSet) -> bool
 pub fn syntect::parsing::ParseState::is_speculative(&self) -> bool
 pub fn syntect::parsing::ParseState::new(syntax: &syntect::parsing::SyntaxReference) -> syntect::parsing::ParseState
 pub fn syntect::parsing::ParseState::parse_line(&mut self, line: &str, syntax_set: &syntect::parsing::SyntaxSet) -> core::result::Result<syntect::parsing::ParseLineOutput, syntect::parsing::ParsingError>
-pub fn syntect::parsing::ParseState::parse_line_pausable(&mut self, line: &str, syntax_set: &syntect::parsing::SyntaxSet, pause: &mut dyn core::ops::function::FnMut() -> bool) -> core::result::Result<core::option::Option<syntect::parsing::ParseLineOutput>, syntect::parsing::ParsingError>
+pub fn syntect::parsing::ParseState::parse_line_packed(&mut self, line: &str, syntax_set: &syntect::parsing::SyntaxSet, pause: &mut dyn core::ops::function::FnMut(usize) -> bool) -> core::result::Result<core::option::Option<syntect::parsing::PackedLineOutput>, syntect::parsing::ParsingError>
+pub fn syntect::parsing::ParseState::parse_line_pausable(&mut self, line: &str, syntax_set: &syntect::parsing::SyntaxSet, pause: &mut dyn core::ops::function::FnMut(usize) -> bool) -> core::result::Result<core::option::Option<syntect::parsing::ParseLineOutput>, syntect::parsing::ParsingError>
 pub fn syntect::parsing::ParseState::parse_line_with_limit(&mut self, line: &str, syntax_set: &syntect::parsing::SyntaxSet, limit: core::option::Option<core::num::nonzero::NonZeroUsize>) -> core::result::Result<syntect::parsing::ParseLineOutput, syntect::parsing::ParsingError>
 pub fn syntect::parsing::ParseState::parse_line_with_timeout(&mut self, line: &str, syntax_set: &syntect::parsing::SyntaxSet, timeout: core::time::Duration) -> core::result::Result<syntect::parsing::ParseLineOutput, syntect::parsing::ParsingError>
+pub fn syntect::parsing::ParseState::paused_line(&self) -> core::option::Option<(usize, impl core::iter::traits::iterator::Iterator<Item = (usize, syntect::parsing::ScopeStackOp)> + core::clone::Clone + '_)>
+pub fn syntect::parsing::ParseState::rewind_lines(&mut self, lines: usize)
 impl core::clone::Clone for syntect::parsing::ParseState
 pub fn syntect::parsing::ParseState::clone(&self) -> syntect::parsing::ParseState
 impl core::cmp::Eq for syntect::parsing::ParseState
@@ -1076,13 +1226,14 @@ impl core::fmt::Debug for syntect::parsing::ParseState
 pub fn syntect::parsing::ParseState::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for syntect::parsing::ParseState
 impl core::marker::Freeze for syntect::parsing::ParseState
-impl !core::marker::Send for syntect::parsing::ParseState
-impl !core::marker::Sync for syntect::parsing::ParseState
+impl core::marker::Send for syntect::parsing::ParseState
+impl core::marker::Sync for syntect::parsing::ParseState
 impl core::marker::Unpin for syntect::parsing::ParseState
 impl core::panic::unwind_safe::RefUnwindSafe for syntect::parsing::ParseState
 impl core::panic::unwind_safe::UnwindSafe for syntect::parsing::ParseState
 pub struct syntect::parsing::Regex
 impl syntect::parsing::Regex
+pub fn syntect::parsing::Regex::compile_for(&self, allow_empty: bool)
 pub fn syntect::parsing::Regex::has_prefilter(&self) -> bool
 pub fn syntect::parsing::Regex::is_match(&self, text: &str) -> bool
 pub fn syntect::parsing::Regex::new(regex_str: alloc::string::String) -> Self
@@ -1091,7 +1242,7 @@ pub fn syntect::parsing::Regex::regex_str(&self) -> &str
 pub fn syntect::parsing::Regex::search(&self, text: &str, begin: usize, end: usize, region: core::option::Option<&mut syntect::parsing::Region>, allow_empty: bool) -> bool
 pub fn syntect::parsing::Regex::try_compile(regex_str: &str) -> core::option::Option<alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)>>
 impl core::clone::Clone for syntect::parsing::Regex
-pub fn syntect::parsing::Regex::clone(&self) -> Self
+pub fn syntect::parsing::Regex::clone(&self) -> syntect::parsing::Regex
 impl core::cmp::Eq for syntect::parsing::Regex
 impl core::cmp::PartialEq for syntect::parsing::Regex
 pub fn syntect::parsing::Regex::eq(&self, other: &syntect::parsing::Regex) -> bool
@@ -1101,7 +1252,7 @@ impl serde_core::ser::Serialize for syntect::parsing::Regex
 pub fn syntect::parsing::Regex::serialize<S>(&self, serializer: S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error> where S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for syntect::parsing::Regex
 pub fn syntect::parsing::Regex::deserialize<D>(deserializer: D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error> where D: serde_core::de::Deserializer<'de>
-impl !core::marker::Freeze for syntect::parsing::Regex
+impl core::marker::Freeze for syntect::parsing::Regex
 impl core::marker::Send for syntect::parsing::Regex
 impl core::marker::Sync for syntect::parsing::Regex
 impl core::marker::Unpin for syntect::parsing::Regex
@@ -1122,8 +1273,8 @@ impl core::fmt::Debug for syntect::parsing::Region
 pub fn syntect::parsing::Region::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for syntect::parsing::Region
 impl core::marker::Freeze for syntect::parsing::Region
-impl !core::marker::Send for syntect::parsing::Region
-impl !core::marker::Sync for syntect::parsing::Region
+impl core::marker::Send for syntect::parsing::Region
+impl core::marker::Sync for syntect::parsing::Region
 impl core::marker::Unpin for syntect::parsing::Region
 impl core::panic::unwind_safe::RefUnwindSafe for syntect::parsing::Region
 impl core::panic::unwind_safe::UnwindSafe for syntect::parsing::Region
@@ -1231,7 +1382,8 @@ pub syntect::parsing::SyntaxDefinition::scope: syntect::parsing::Scope
 pub syntect::parsing::SyntaxDefinition::variables: std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>
 pub syntect::parsing::SyntaxDefinition::version: u32
 impl syntect::parsing::syntax_definition::SyntaxDefinition
-pub fn syntect::parsing::syntax_definition::SyntaxDefinition::load_from_str(s: &str, lines_include_newline: bool, fallback_name: core::option::Option<&str>) -> core::result::Result<syntect::parsing::syntax_definition::SyntaxDefinition, syntect::parsing::ParseSyntaxError>
+pub fn syntect::parsing::syntax_definition::SyntaxDefinition::load_from_str(s: &str, fallback_name: core::option::Option<&str>) -> core::result::Result<syntect::parsing::syntax_definition::SyntaxDefinition, syntect::parsing::ParseSyntaxError>
+pub fn syntect::parsing::syntax_definition::SyntaxDefinition::load_with_warnings(s: &str, fallback_name: core::option::Option<&str>) -> core::result::Result<(syntect::parsing::syntax_definition::SyntaxDefinition, alloc::vec::Vec<alloc::string::String>), syntect::parsing::ParseSyntaxError>
 impl core::clone::Clone for syntect::parsing::syntax_definition::SyntaxDefinition
 pub fn syntect::parsing::syntax_definition::SyntaxDefinition::clone(&self) -> syntect::parsing::syntax_definition::SyntaxDefinition
 impl core::cmp::Eq for syntect::parsing::syntax_definition::SyntaxDefinition
@@ -1256,8 +1408,9 @@ pub syntect::parsing::SyntaxReference::first_line_match: core::option::Option<al
 pub syntect::parsing::SyntaxReference::hidden: bool
 pub syntect::parsing::SyntaxReference::name: alloc::string::String
 pub syntect::parsing::SyntaxReference::scope: syntect::parsing::Scope
-pub syntect::parsing::SyntaxReference::variables: std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>
 pub syntect::parsing::SyntaxReference::version: u32
+impl syntect::parsing::SyntaxReference
+pub fn syntect::parsing::SyntaxReference::variables(&self) -> core::result::Result<std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>, syntect::parsing::ParsingError>
 impl core::clone::Clone for syntect::parsing::SyntaxReference
 pub fn syntect::parsing::SyntaxReference::clone(&self) -> syntect::parsing::SyntaxReference
 impl core::fmt::Debug for syntect::parsing::SyntaxReference
@@ -1275,6 +1428,7 @@ impl core::panic::unwind_safe::UnwindSafe for syntect::parsing::SyntaxReference
 pub struct syntect::parsing::SyntaxSet
 impl syntect::parsing::SyntaxSet
 pub fn syntect::parsing::SyntaxSet::find_syntax_by_extension<'a>(&'a self, extension: &str) -> core::option::Option<&'a syntect::parsing::SyntaxReference>
+pub fn syntect::parsing::SyntaxSet::find_syntax_by_file_name<'a>(&'a self, name: &str) -> core::option::Option<&'a syntect::parsing::SyntaxReference>
 pub fn syntect::parsing::SyntaxSet::find_syntax_by_first_line<'a>(&'a self, s: &str) -> core::option::Option<&'a syntect::parsing::SyntaxReference>
 pub fn syntect::parsing::SyntaxSet::find_syntax_by_name<'a>(&'a self, name: &str) -> core::option::Option<&'a syntect::parsing::SyntaxReference>
 pub fn syntect::parsing::SyntaxSet::find_syntax_by_path<'a>(&'a self, path: &str) -> core::option::Option<&'a syntect::parsing::SyntaxReference>
@@ -1285,15 +1439,17 @@ pub fn syntect::parsing::SyntaxSet::find_syntax_plain_text(&self) -> &syntect::p
 pub fn syntect::parsing::SyntaxSet::find_unlinked_contexts(&self) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
 pub fn syntect::parsing::SyntaxSet::forget_all_contexts(&mut self) -> usize
 pub fn syntect::parsing::SyntaxSet::forget_contexts(&mut self, index: usize) -> bool
+pub fn syntect::parsing::SyntaxSet::from_uncompressed_static(data: &'static [u8]) -> core::result::Result<syntect::parsing::SyntaxSet, syntect::dumps::DumpError>
 pub fn syntect::parsing::SyntaxSet::into_builder(self) -> syntect::parsing::SyntaxSetBuilder
 pub fn syntect::parsing::SyntaxSet::is_materialized(&self, index: usize) -> bool
 pub fn syntect::parsing::SyntaxSet::load_from_folder<P: core::convert::AsRef<std::path::Path>>(folder: P) -> core::result::Result<syntect::parsing::SyntaxSet, syntect::LoadingError>
+pub fn syntect::parsing::SyntaxSet::materialize(&self, index: usize) -> core::result::Result<(), syntect::parsing::ParsingError>
 pub fn syntect::parsing::SyntaxSet::new() -> syntect::parsing::SyntaxSet
 pub fn syntect::parsing::SyntaxSet::syntaxes(&self) -> &[syntect::parsing::SyntaxReference]
+pub fn syntect::parsing::SyntaxSet::warm(&self, index: usize) -> core::result::Result<(), syntect::parsing::ParsingError>
 pub fn syntect::parsing::SyntaxSet::warnings(&self) -> &[alloc::string::String]
 impl syntect::parsing::SyntaxSet
 pub fn syntect::parsing::SyntaxSet::load_defaults_newlines() -> syntect::parsing::SyntaxSet
-pub fn syntect::parsing::SyntaxSet::load_defaults_nonewlines() -> syntect::parsing::SyntaxSet
 impl core::clone::Clone for syntect::parsing::SyntaxSet
 pub fn syntect::parsing::SyntaxSet::clone(&self) -> syntect::parsing::SyntaxSet
 impl core::default::Default for syntect::parsing::SyntaxSet
@@ -1313,24 +1469,25 @@ impl core::panic::unwind_safe::UnwindSafe for syntect::parsing::SyntaxSet
 pub struct syntect::parsing::SyntaxSetBuilder
 impl syntect::parsing::SyntaxSetBuilder
 pub fn syntect::parsing::SyntaxSetBuilder::add(&mut self, syntax: syntect::parsing::syntax_definition::SyntaxDefinition)
-pub fn syntect::parsing::SyntaxSetBuilder::add_from_folder<P: core::convert::AsRef<std::path::Path>>(&mut self, folder: P, lines_include_newline: bool) -> core::result::Result<(), syntect::LoadingError>
+pub fn syntect::parsing::SyntaxSetBuilder::add_from_folder<P: core::convert::AsRef<std::path::Path>>(&mut self, folder: P) -> core::result::Result<(), syntect::LoadingError>
 pub fn syntect::parsing::SyntaxSetBuilder::add_plain_text_syntax(&mut self)
 pub fn syntect::parsing::SyntaxSetBuilder::build(self) -> syntect::parsing::SyntaxSet
 pub fn syntect::parsing::SyntaxSetBuilder::new() -> syntect::parsing::SyntaxSetBuilder
+pub fn syntect::parsing::SyntaxSetBuilder::remove(&mut self, name: &str)
 pub fn syntect::parsing::SyntaxSetBuilder::syntaxes(&self) -> &[syntect::parsing::syntax_definition::SyntaxDefinition]
 pub fn syntect::parsing::SyntaxSetBuilder::warnings(&self) -> &[alloc::string::String]
 impl core::clone::Clone for syntect::parsing::SyntaxSetBuilder
 pub fn syntect::parsing::SyntaxSetBuilder::clone(&self) -> syntect::parsing::SyntaxSetBuilder
 impl core::default::Default for syntect::parsing::SyntaxSetBuilder
 pub fn syntect::parsing::SyntaxSetBuilder::default() -> syntect::parsing::SyntaxSetBuilder
-impl core::marker::Freeze for syntect::parsing::SyntaxSetBuilder
+impl !core::marker::Freeze for syntect::parsing::SyntaxSetBuilder
 impl core::marker::Send for syntect::parsing::SyntaxSetBuilder
 impl core::marker::Sync for syntect::parsing::SyntaxSetBuilder
 impl core::marker::Unpin for syntect::parsing::SyntaxSetBuilder
 impl core::panic::unwind_safe::RefUnwindSafe for syntect::parsing::SyntaxSetBuilder
 impl core::panic::unwind_safe::UnwindSafe for syntect::parsing::SyntaxSetBuilder
 pub const syntect::parsing::ATOM_LEN_BITS: u16
-pub static syntect::parsing::SCOPE_REPO: std::sync::lazy_lock::LazyLock<std::sync::poison::mutex::Mutex<syntect::parsing::ScopeRepository>>
+pub fn syntect::parsing::with_scope_repo<R>(f: impl core::ops::function::FnOnce(&mut syntect::parsing::ScopeRepository) -> R) -> R
 pub mod syntect::util
 pub struct syntect::util::LinesWithEndings<'a>
 impl<'a> syntect::util::LinesWithEndings<'a>

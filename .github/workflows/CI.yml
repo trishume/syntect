@@ -30,11 +30,12 @@ jobs:
         # Must run before `cargo check` until we use Rust 1.52
         # See https://github.com/rust-lang/rust-clippy/issues/4612
         cargo clippy --all-targets --all-features -- \
-          --allow clippy::unknown_clippy_lints \
           --allow clippy::unnecessary_cast \
-          --allow clippy::block_in_if_condition_stmt
+          --allow clippy::blocks_in_conditions
         # Prevent regressions of https://github.com/trishume/syntect/issues/98
         cargo clippy --all-features --lib -- --deny clippy::panic
+        # Every public function that returns a Result says when it fails (#440)
+        cargo clippy --all-features --lib -- --deny clippy::missing_errors_doc
     - name: Run cargo check
       run: |
         cargo check --all-features --all-targets
@@ -66,6 +67,10 @@ jobs:
       run: |
         cd bat
         sed -i 's%\[dependencies.syntect\]%[dependencies.syntect]\npath = "../syntect"%' Cargo.toml
+        # bat's lockfile predates what this syntect asks of its dependencies.
+        cargo update -p syntect --recursive
+        # 6.0 drops `add_from_folder`'s newline argument (#394); bat still passes it.
+        sed -i 's/add_from_folder(\([^,()]*\), true)/add_from_folder(\1)/' src/assets/build_assets.rs
         cargo build --release # Build bat so we can update the assets
         PATH=$PWD/target/release:$PATH ./assets/create.sh # Update assets with newly built bat
         cargo build --release # Build bat using the newly updated assets
@@ -93,6 +98,9 @@ jobs:
       run: |
         # Run these tests in release mode since they're slow as heck otherwise
         cargo test --features default-fancy --no-default-features --release
+    - name: Run tests with ferroni
+      run: |
+        cargo test --features default-ferroni --no-default-features --release
     - name: Ensure highlight works without 'plist-load' and 'yaml-load' features
       run: |
         cargo run --example synhtml --no-default-features --features html,default-syntaxes,default-themes,regex-onig -- examples/synhtml.rs
@@ -107,9 +115,32 @@ jobs:
         make assets
         make syntest
         make syntest-fancy
+        make syntest-ferroni
+        make engines
+        make grammars
     - name: Docs
       run: |
         cargo doc
+
+  minimal-versions:
+    name: Build against the oldest versions Cargo.toml allows
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+    - uses: dtolnay/rust-toolchain@nightly
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-hack
+    # Each dependency at the oldest version its requirement admits, so a
+    # requirement below what the code uses fails here and not for a user
+    # (#446). Development dependencies never reach a user, and one crate
+    # cannot hold two floors in this mode, so they are left out.
+    - name: Check the library at its direct minimal versions
+      run: |
+        cargo hack --remove-dev-deps
+        cargo -Z direct-minimal-versions generate-lockfile
+        cargo check --lib --all-features
+        cargo check --lib --no-default-features --features default-fancy
 
   check-feature-powerset:
     name: Check feature powerset
@@ -123,4 +154,12 @@ jobs:
     # Ensure that `cargo check` works across many different feature sets
     - name: Check feature powerset
       run: |
-        cargo hack --feature-powerset --depth=2 --features=regex-fancy --exclude-features=regex-onig check
+        cargo hack --feature-powerset --depth=2 --features=regex-fancy --exclude-features=regex-onig,default,default-onig check
+    # And that the tests, examples and doc examples do: each says what it needs,
+    # and a new one that does not breaks the sets without it.
+    - name: Build tests across the feature powerset
+      run: |
+        cargo hack --feature-powerset --depth=2 --features=regex-fancy --exclude-features=regex-onig,default,default-onig test --no-run
+    - name: Doc tests across the feature powerset
+      run: |
+        cargo hack --feature-powerset --depth=2 --features=regex-fancy --exclude-features=regex-onig,default,default-onig test --doc

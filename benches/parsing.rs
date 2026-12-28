@@ -1,29 +1,18 @@
-use criterion::{criterion_group, criterion_main, Bencher, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
 use std::time::Duration;
 use syntect::parsing::{ParseState, SyntaxReference, SyntaxSet};
+use syntect::util::LinesWithEndings;
 
 mod utils;
 
 fn do_parse(s: &str, ss: &SyntaxSet, syntax: &SyntaxReference) -> usize {
     let mut state = ParseState::new(syntax);
     let mut count = 0;
-    for line in s.lines() {
+    for line in LinesWithEndings::from(s) {
         let output = state.parse_line(line, ss).unwrap();
         count += output.ops.len();
     }
     count
-}
-
-fn parse_file(b: &mut Bencher, file: &str) {
-    let path = utils::get_test_file_path(file);
-
-    // don't load from dump so we don't count lazy regex compilation time
-    let ss = SyntaxSet::load_defaults_nonewlines();
-
-    let syntax = ss.find_syntax_for_file(path).unwrap().unwrap();
-    let s = std::fs::read_to_string(path).unwrap();
-
-    b.iter(|| do_parse(&s, &ss, syntax));
 }
 
 fn parsing_benchmark(c: &mut Criterion) {
@@ -36,7 +25,14 @@ fn parsing_benchmark(c: &mut Criterion) {
         "parser.rs",
         "scope.rs",
     ] {
-        parse.bench_with_input(format!("\"{}\"", input), input, |b, s| parse_file(b, s));
+        let path = utils::get_test_file_path(input);
+        // don't load from dump so we don't count lazy regex compilation time
+        let ss = SyntaxSet::load_defaults_newlines();
+        let syntax = ss.find_syntax_for_file(path).unwrap().unwrap();
+        let s = std::fs::read_to_string(path).unwrap();
+        parse.bench_function(format!("\"{}\"", input), |b| {
+            b.iter(|| do_parse(&s, &ss, syntax));
+        });
     }
     parse.finish();
 }

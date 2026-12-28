@@ -1,7 +1,9 @@
 //! What a definition is supposed to produce, each case settled against Sublime Text.
+#![cfg(feature = "yaml-load")]
 
 mod sublime_text {
     use serde_json::Value;
+    use std::path::Path;
     use syntect::parsing::{ParseState, ScopeStack, SyntaxDefinition, SyntaxSet, SyntaxSetBuilder};
 
     /// A set holding just these definitions, linked.
@@ -9,9 +11,7 @@ mod sublime_text {
         let mut builder = SyntaxSetBuilder::new();
         builder.add_plain_text_syntax();
         for yaml in definitions {
-            builder.add(
-                SyntaxDefinition::load_from_str(yaml, true, None).expect("the definition loads"),
-            );
+            builder.add(SyntaxDefinition::load_from_str(yaml, None).expect("the definition loads"));
         }
         builder.build()
     }
@@ -289,22 +289,22 @@ contexts:
       push: holder
   holder:
     - meta_scope: meta.holder
+    - match: (?=E)
+      branch_point: BP
+      branch: [alt-one, alt-two]
+      pop: 2
+  alt-one:
+    - meta_scope: meta.alt-one
     - match: E
       scope: keyword.embed
       embed: guest
       escape: Q
-  guest:
-    - meta_scope: meta.guest
-    - match: (?=b)
-      branch_point: BP
-      branch: [alt-one, alt-two]
-      pop: 3
-  alt-one:
-    - meta_scope: meta.alt-one
-    - match: b
-      scope: keyword.b-one
     - match: F
       fail: BP
+  guest:
+    - meta_scope: meta.guest
+    - match: b
+      scope: keyword.b-one
   alt-two:
     - meta_scope: meta.alt-two
     - match: b
@@ -409,9 +409,13 @@ contexts:
         );
     }
 
-    /// And a `clear_scopes` that is for a `meta_content_scope` still waits.
+    /// A later target's `clear_scopes` clears the trigger too, even when what
+    /// it is for is an earlier target's `meta_content_scope`, which the
+    /// trigger does not have: Sublime Text scopes the `:` here
+    /// `source.latesetclear keyword.colon`, and what follows keeps
+    /// `meta.outer` and gets `meta.string`.
     #[test]
-    fn a_set_whose_clear_is_for_a_meta_content_scope_still_waits() {
+    fn a_later_targets_clear_reaches_the_trigger() {
         let set = set_of(&["%YAML 1.2
 ---
 name: LateSetClear
@@ -438,11 +442,9 @@ contexts:
       pop: 1
 "]);
         let at = stack_at(&set, "LateSetClear", "=: hi\n", "keyword.colon");
-        assert!(
-            at.contains("meta.outer"),
-            "the deferred Clear is for `value`'s meta_content_scope, never for \
-             the enclosing meta_scope the trigger sits under: {at}"
-        );
+        assert_eq!(at, "source.latesetclear keyword.colon");
+        let after = stack_at(&set, "LateSetClear", "=: hi\n", "meta.string");
+        assert_eq!(after, "source.latesetclear meta.outer meta.string");
     }
 
     /// A `set` whose target clears scopes clears them — the third of the six
@@ -1752,6 +1754,333 @@ contexts:
         );
     }
 
+    /// What a target's `clear_scopes` takes from the trigger of the `set` or
+    /// `push` that enters it. Each answer is Sublime Text's, for this
+    /// definition with the parts named.
+    #[test]
+    fn a_clearing_target_clears_the_trigger_once_for_each_context_after_it() {
+        fn definition(op: &str, targets: &str, clear: &str, body: &str, cur: &str) -> String {
+            format!(
+                r#"%YAML 1.2
+---
+name: Clearing
+scope: source.c
+version: 2
+contexts:
+  main:
+    - match: '(?=\S)'
+      push: grand
+  grand:
+    - meta_content_scope: grand.mcs
+    - match: 'G'
+      push: outer
+  outer:
+    - meta_content_scope: outer.mcs
+    - match: 'F'
+      push: parent
+  parent:
+    - meta_content_scope: parent.mcs
+    - match: '\('
+      push: cur
+  cur:
+{cur}    - match: ':'
+      scope: trigger
+      {op}: {targets}
+    - match: '(?=\S)'
+      pop: 1
+  body:
+    - clear_scopes: {clear}
+{body}    - match: '\w+'
+      scope: word
+      pop: 1
+  helper:
+    - match: '(?=\S)'
+      pop: 1
+  mid:
+    - meta_scope: mid.ms
+    - match: '(?=\S)'
+      pop: 1
+"#
+            )
+        }
+        let ms = "    - meta_scope: body.ms\n";
+        let at = |op: &str, targets: &str, clear: &str, body: &str, cur: &str| {
+            let set = set_of(&[&definition(
+                op,
+                targets,
+                clear,
+                body,
+                &cur.replace("\\n", "\n"),
+            )]);
+            (
+                stack_at(&set, "Clearing", "GF(:foo\n", "trigger"),
+                stack_at(&set, "Clearing", "GF(:foo\n", "word"),
+            )
+        };
+        let after = "source.c grand.mcs outer.mcs body.ms word";
+        let cases = [
+            (
+                "set",
+                "body",
+                "1",
+                ms,
+                "",
+                "source.c grand.mcs outer.mcs body.ms trigger",
+            ),
+            (
+                "set",
+                "[body, helper]",
+                "1",
+                ms,
+                "",
+                "source.c grand.mcs body.ms trigger",
+            ),
+            (
+                "set",
+                "[body, helper, helper]",
+                "1",
+                ms,
+                "",
+                "source.c body.ms trigger",
+            ),
+            (
+                "set",
+                "[body, mid]",
+                "1",
+                ms,
+                "",
+                "source.c grand.mcs body.ms mid.ms trigger",
+            ),
+            (
+                "set",
+                "[helper, body]",
+                "1",
+                ms,
+                "",
+                "source.c grand.mcs outer.mcs body.ms trigger",
+            ),
+            (
+                "push",
+                "[body, helper]",
+                "1",
+                ms,
+                "",
+                "source.c grand.mcs body.ms trigger",
+            ),
+            ("set", "[body, helper]", "2", ms, "", "body.ms trigger"),
+            // The leaving context's meta_content_scope comes off before the
+            // trigger of a set, so a set from it is as bare as one from nothing.
+            (
+                "set",
+                "[body, helper]",
+                "1",
+                ms,
+                "    - meta_content_scope: cur.mcs\n",
+                "source.c grand.mcs body.ms trigger",
+            ),
+        ];
+        for (op, targets, clear, body, cur, trigger) in cases {
+            let (seen, word) = at(op, targets, clear, body, cur);
+            assert_eq!(
+                seen, trigger,
+                "{op}: {targets}, clear_scopes: {clear}, cur {cur:?}"
+            );
+            let after = if clear == "1" {
+                after
+            } else {
+                "source.c grand.mcs body.ms word"
+            };
+            assert_eq!(
+                word, after,
+                "{op}: {targets}, clear_scopes: {clear}: after the trigger"
+            );
+        }
+        // A scope of the firing context's own on top is all the clear takes.
+        let (seen, _) = at(
+            "push",
+            "[body, helper, helper]",
+            "1",
+            ms,
+            "    - meta_content_scope: cur.mcs\n",
+        );
+        assert_eq!(
+            seen,
+            "source.c grand.mcs outer.mcs parent.mcs body.ms trigger"
+        );
+        let (seen, word) = at(
+            "set",
+            "[body, helper]",
+            "1",
+            ms,
+            "    - meta_scope: cur.ms\n",
+        );
+        assert_eq!(
+            seen,
+            "source.c grand.mcs outer.mcs parent.mcs body.ms trigger"
+        );
+        assert_eq!(word, after);
+        // And a target with no meta_scope clears once.
+        let mcs = "    - meta_content_scope: body.mcs\n";
+        let (seen, _) = at("set", "[body, helper, helper]", "1", mcs, "");
+        assert_eq!(seen, "source.c grand.mcs outer.mcs trigger");
+    }
+
+    /// Two clearing targets, and pop counts: Sublime Text's answers for the
+    /// trigger of each, and for the text after it.
+    #[test]
+    fn each_target_clears_in_turn_and_a_pop_count_clears_before_it_unwinds() {
+        fn definition(op: &str, pop: usize, targets: &str, parent: &str) -> String {
+            let pop = if pop > 0 {
+                format!("      pop: {pop}\n")
+            } else {
+                String::new()
+            };
+            format!(
+                r#"%YAML 1.2
+---
+name: Turns
+scope: source.c
+version: 2
+contexts:
+  main:
+    - match: '(?=\S)'
+      push: grand
+  grand:
+    - meta_content_scope: grand.mcs
+    - match: 'G'
+      push: outer
+  outer:
+    - meta_content_scope: outer.mcs
+    - match: 'F'
+      push: parent
+  parent:
+{parent}    - match: '\('
+      push: cur
+  cur:
+    - match: ':'
+      scope: trigger
+{pop}      {op}: {targets}
+    - match: '(?=\S)'
+      pop: 1
+  body:
+    - clear_scopes: 1
+    - meta_scope: body.ms
+    - match: '\w+'
+      scope: word
+      pop: 1
+  helper:
+    - match: '(?=\S)'
+      pop: 1
+  mid:
+    - meta_scope: mid.ms
+    - match: '(?=\S)'
+      pop: 1
+  midclr:
+    - clear_scopes: 1
+    - match: '(?=\S)'
+      pop: 1
+"#
+            )
+        }
+        let mcs = "    - meta_content_scope: parent.mcs\n";
+        let ms = "    - meta_scope: parent.ms\n";
+        let cases = [
+            // A later target's clear takes an earlier target's meta_scope first.
+            (
+                "set",
+                0,
+                "[body, midclr]",
+                mcs,
+                "source.c grand.mcs outer.mcs trigger",
+                Some("source.c grand.mcs outer.mcs body.ms word"),
+            ),
+            (
+                "set",
+                0,
+                "[midclr, body]",
+                mcs,
+                "source.c grand.mcs body.ms trigger",
+                Some("source.c grand.mcs body.ms word"),
+            ),
+            (
+                "set",
+                0,
+                "[body, helper, midclr]",
+                mcs,
+                "source.c grand.mcs trigger",
+                Some("source.c grand.mcs outer.mcs body.ms word"),
+            ),
+            // A pop count: the trigger is cleared before the frames come off,
+            // and the multiplier holds.
+            (
+                "set",
+                2,
+                "body",
+                mcs,
+                "source.c grand.mcs outer.mcs body.ms trigger",
+                Some("source.c grand.mcs body.ms word"),
+            ),
+            (
+                "set",
+                2,
+                "[body, helper]",
+                mcs,
+                "source.c grand.mcs body.ms trigger",
+                Some("source.c grand.mcs body.ms word"),
+            ),
+            (
+                "push",
+                2,
+                "[body, helper]",
+                mcs,
+                "source.c grand.mcs body.ms trigger",
+                Some("source.c grand.mcs body.ms word"),
+            ),
+            // A lookahead's trigger keeps the popped frames' meta_content_scope
+            // and loses their meta_scope.
+            (
+                "push",
+                2,
+                "mid",
+                mcs,
+                "source.c grand.mcs outer.mcs parent.mcs mid.ms trigger",
+                None,
+            ),
+            (
+                "push",
+                2,
+                "mid",
+                ms,
+                "source.c grand.mcs outer.mcs mid.ms trigger",
+                None,
+            ),
+            (
+                "push",
+                2,
+                "[body, helper]",
+                ms,
+                "source.c body.ms trigger",
+                Some("source.c grand.mcs body.ms word"),
+            ),
+        ];
+        for (op, pop, targets, parent, trigger, after) in cases {
+            let set = set_of(&[&definition(op, pop, targets, parent)]);
+            let what = format!("{op}: {targets}, pop: {pop}, parent {parent:?}");
+            assert_eq!(
+                stack_at(&set, "Turns", "GF(:foo\n", "trigger"),
+                trigger,
+                "{what}"
+            );
+            if let Some(after) = after {
+                assert_eq!(
+                    stack_at(&set, "Turns", "GF(:foo\n", "word"),
+                    after,
+                    "{what}: after"
+                );
+            }
+        }
+    }
+
     /// The trigger of a `pop: N + set:` whose target clears sees the unwound
     /// stack, not the leaving frame's `meta_scope` under the target's.
     #[test]
@@ -1915,6 +2244,7 @@ contexts:
             r"//",                    // punctuation
             r"\bmatch\s+",            // a literal and then a class
             r"</script>",             // what ends an embed
+            r"\w+\s*::",              // what it ends with, when it starts with no literal
         ] {
             assert!(filtered(pattern), "no prefilter for {pattern}");
         }
@@ -1928,18 +2258,24 @@ contexts:
         }
 
         for pattern in [
-            r"(?=</script)",      // what ends an embed, as HTML writes it
-            r"(?=\bfn\b)(?<!\.)", // a lookbehind the parser cannot read
-            r"(?=struct\b)\h++",  // `\h` and a possessive, neither of which it reads
-            r"(?=[)]end)",        // a bracket inside a class, not the end of the group
+            r"(?=</script)",           // what ends an embed, as HTML writes it
+            r"(?=\bfn\b)(?<!\.)",      // a lookbehind the parser cannot read
+            r"(?=struct\b)\h++",       // `\h` and a possessive, neither of which it reads
+            r"(?=[)]end)",             // a bracket inside a class, not the end of the group
+            r"(?=[[)]]end)",           // and inside a class nested in one
+            r"(?:let|var)(?!\h)",      // the part in front of a lookaround
+            r"(?=(?:do|if)(?!\h))",    // and of the one at the front
+            r"\w+(?=\s*=\s*function)", // what a lookahead at the very end requires
+            r"0[xX]\h++(?!\.)",        // `\h` and a possessive, read the way it would match
         ] {
             assert!(filtered(pattern), "no prefilter for the head of {pattern}");
         }
 
         for pattern in [
-            r"(?!given)\w++", // negative: says what is *not* there, and rules nothing in
-            r"(?=\s*)x++",    // its head can match nothing
-            r"a(?=given)b++", // not at the front, so it is about some other position
+            r"(?!given)\w++",   // negative: says what is *not* there, and rules nothing in
+            r"(?=\s*)\w++",     // its head can match nothing, and the rest is no literal
+            r"\w(?=given)\w++", // not at the front, so it is about some other position
+            r"x|\w(?!z)",       // one branch has a literal, the other none
         ] {
             assert!(!filtered(pattern), "a prefilter was built for {pattern}");
         }
@@ -2016,8 +2352,10 @@ contexts:
             r"(?=\b(type|val|external|class|module|end)\b)|^\s*$", // OCaml
             r"(?={)|$\n?",                                         // Groovy
         ] {
+            // A blank line holds none of the first branch's literals, and the
+            // second branch matches it.
             assert!(
-                !Regex::new(pattern.to_string()).has_prefilter(),
+                Regex::new(pattern.to_string()).search("\n", 0, 1, None, true),
                 "the second branch of {pattern} was filtered on the first branch's literals"
             );
         }
@@ -2513,6 +2851,12 @@ contexts:
             let answer = answers
                 .get(&case.key)
                 .unwrap_or_else(|| panic!("no ST answer recorded for {}", case.key));
+            // A definition ST refused has no columns to compare, and may not
+            // load here either.
+            if !answer.loaded || !answer.coloured {
+                unanswered += 1;
+                continue;
+            }
             let definitions: Vec<String> = case
                 .files
                 .iter()
@@ -2524,10 +2868,6 @@ contexts:
             let borrowed: Vec<&str> = definitions.iter().map(String::as_str).collect();
             let set = set_of(&borrowed);
             let ours = rows_at(&set, &case.syntax, &case.text, case.row);
-            if !answer.loaded || !answer.coloured {
-                unanswered += 1;
-                continue;
-            }
             compared += 1;
             if ours.len() != answer.columns.len() {
                 bad.push(format!(
@@ -2559,28 +2899,146 @@ contexts:
         );
     }
 
-    /// "the highlighting engine will not rewind more than 128 lines when a fail
-    /// occurs" — and it is exactly 128.
+    /// A version 1 guest leaving its `main` by a `set`, where a version 2 host's
+    /// `embed_scope` stands in for its file scope: that scope was never pushed,
+    /// and taking it off took the atom under it, the root one in the end. Ruby's
+    /// `__END__` in Rails HTML is the file. The columns are Sublime Text's.
     #[test]
-    fn the_rewind_bound_is_the_documented_128_lines() {
+    fn a_guest_set_over_its_main_takes_off_only_what_was_pushed() {
+        const GUEST: &str = r"%YAML 1.2
+---
+name: Guest
+scope: source.guest
+contexts:
+  main:
+    - match: 'd'
+      scope: k.d
+      set: sub
+    - match: 'e'
+      scope: k.e
+      push: deep
+    - match: '\w'
+      scope: k.w
+  sub:
+    - meta_scope: g.sub
+    - match: '\w'
+      scope: k.s
+  deep:
+    - meta_scope: g.deep
+    - match: 'h'
+      scope: k.h
+      pop: 2
+      set: sub
+    - match: '\w'
+      scope: k.p
+";
+        const HOST: &str = r"%YAML 1.2
+---
+name: Host
+scope: source.host
+version: VERSION
+contexts:
+  main:
+    - match: '<'
+      scope: k.open
+      embed: scope:source.guest
+      embed_scope: e.s
+      escape: '>'
+      escape_captures:
+        0: k.close
+    - match: '\w'
+      scope: k.c
+";
+        #[rustfmt::skip]
+        let answers: &[(&str, &str, &[&str])] = &[
+            ("1", "<wdaw> c", &[
+                "source.host k.open",
+                "source.host e.s source.guest k.w",
+                "source.host e.s source.guest g.sub k.d",
+                "source.host e.s g.sub k.s",
+                "source.host e.s g.sub k.s",
+                "source.host k.close",
+                "source.host",
+                "source.host k.c",
+            ]),
+            ("1", "<wepw> c", &[
+                "source.host k.open",
+                "source.host e.s source.guest k.w",
+                "source.host e.s source.guest g.deep k.e",
+                "source.host e.s source.guest g.deep k.p",
+                "source.host e.s source.guest g.deep k.p",
+                "source.host k.close",
+                "source.host",
+                "source.host k.c",
+            ]),
+            ("1", "<wehw>c c", &[
+                "source.host k.open",
+                "source.host e.s source.guest k.w",
+                "source.host e.s source.guest g.deep k.e",
+                "source.host e.s source.guest g.deep g.sub k.h",
+                "source.host e.s g.sub k.s",
+                "source.host k.close",
+                "source.host k.c",
+                "source.host",
+                "source.host k.c",
+            ]),
+            ("2", "<wdaw> c", &[
+                "source.host k.open",
+                "source.host e.s k.w",
+                "source.host e.s g.sub k.d",
+                "source.host e.s g.sub k.s",
+                "source.host e.s g.sub k.s",
+                "source.host k.close",
+                "source.host",
+                "source.host k.c",
+            ]),
+            ("2", "<wepw> c", &[
+                "source.host k.open",
+                "source.host e.s k.w",
+                "source.host e.s g.deep k.e",
+                "source.host e.s g.deep k.p",
+                "source.host e.s g.deep k.p",
+                "source.host k.close",
+                "source.host",
+                "source.host k.c",
+            ]),
+            ("2", "<wehw>c c", &[
+                "source.host k.open",
+                "source.host e.s k.w",
+                "source.host e.s g.deep k.e",
+                "source.host e.s g.deep g.sub k.h",
+                "source.host e.s g.sub k.s",
+                "source.host k.close",
+                "source.host k.c",
+                "source.host",
+                "source.host k.c",
+            ]),
+        ];
+        for (version, text, columns) in answers {
+            let set = set_of(&[GUEST, &HOST.replace("VERSION", version)]);
+            let ours = rows_at(&set, "Host", text, 0);
+            assert_eq!(
+                ours[..columns.len()],
+                **columns,
+                "version {version}: {text}"
+            );
+        }
+    }
+
+    /// "the highlighting engine will not rewind more than 128 lines when a fail
+    /// occurs", says the documentation; Sublime Text 4214 rewinds from as far as
+    /// it was asked, a hundred thousand lines.
+    #[test]
+    fn a_fail_rewinds_past_the_documented_128_lines() {
         let far = one("contexts:\n  main:\n    - match: '(?=a)'\n      branch_point: bp\n      branch: [first, second]\n  first:\n    - meta_scope: m.first\n    - match: 'a'\n      scope: k.first\n    - match: 'q'\n      scope: k.q\n      fail: bp\n  second:\n    - meta_scope: m.second\n    - match: 'a'\n      scope: k.second\n");
         let set = set_of(&[&far]);
         let reading = |gap: usize| {
             let text = format!("a\n{}q\n", "n\n".repeat(gap));
             rows_at(&set, "Doc", &text, 0)[0].clone()
         };
-        assert_eq!(reading(0), "source.lang m.second k.second");
-        assert_eq!(
-            reading(127),
-            "source.lang m.second k.second",
-            "127 lines is within the bound"
-        );
-        assert_eq!(
-            reading(128),
-            "source.lang m.first k.first",
-            "128 is past it"
-        );
-        assert_eq!(reading(400), "source.lang m.first k.first");
+        for gap in [0, 127, 128, 400, 4000] {
+            assert_eq!(reading(gap), "source.lang m.second k.second", "{gap} lines");
+        }
     }
 
     #[test]
@@ -2616,5 +3074,325 @@ contexts:
             assert_eq!(seen[2], trigger, "the trigger of {line:?}");
             assert_eq!(seen[3], tail, "the target of {line:?}");
         }
+    }
+
+    /// A stack deeper than Sublime Text's enters what fits. The rule still
+    /// matches, and what was not entered is not left either.
+    #[test]
+    fn a_full_stack_enters_what_fits() {
+        let deepest = 257;
+        // The last is how many `xx` pops: one is all an `embed` has to pop.
+        for (rule, each, popped) in [
+            ("push: c", 1, 2),
+            ("push: [c, c, c]", 3, 2),
+            ("embed: c\n      escape: '0'", 1, 1),
+            ("branch_point: b\n      branch: [c, d]", 1, 2),
+        ] {
+            let set = set_of(&[&format!(
+                "%YAML 1.2\n---\nname: Deep\nscope: source.deep\nversion: 2\ncontexts:\n  main:\n    - match: s\n      push: c\n  c:\n    - meta_content_scope: meta.c\n    - match: o\n      scope: keyword.o\n      {rule}\n    - match: x\n      pop: 1\n  d:\n    - match: ''\n      pop: 1\n"
+            )]);
+            let line = format!("s{} xx \n", "o".repeat(300));
+            let seen = columns(&set, "Deep", &line);
+            let depth = |column: usize| seen[column].matches("meta.c").count();
+            assert!(seen[300].ends_with("keyword.o"), "{rule}: {}", seen[300]);
+            assert_eq!(depth(301), deepest, "{rule}");
+            assert_eq!(depth(51), 1 + 50 * each, "{rule}");
+            assert_eq!(depth(304), deepest - popped, "{rule}");
+        }
+    }
+
+    /// A branch whose last alternative opens it again where it was is a loop,
+    /// and ends the line, known to fail there or not.
+    #[test]
+    fn a_branch_that_opens_itself_again_ends_the_line() {
+        let set = set_of(&["%YAML 1.2\n---\nname: Again\nscope: source.again\ncontexts:\n  main:\n    - match: d\n      push: two\n  one:\n    - match: a\n    - match: g\n      fail: b\n  two:\n    - match: (?=a)\n      pop: 2\n      branch_point: b\n      branch: [one, two]\n"]);
+        assert_eq!(columns(&set, "Again", "dgag\n").len(), 5);
+    }
+
+    /// `pop: N` in what is embedded stops at the `embed`, which only its
+    /// `escape` leaves.
+    #[test]
+    fn a_pop_does_not_leave_an_embed() {
+        for rule in ["pop: 3", "pop: 3\n      push: t", "pop: 3\n      set: t"] {
+            let set = set_of(&[&format!(
+                "%YAML 1.2\n---\nname: Stay\nscope: source.stay\nversion: 2\ncontexts:\n  main:\n    - match: o\n      push: host\n    - match: z\n      scope: keyword.main\n  host:\n    - match: a\n      embed: guest\n      escape: y\n      escape_captures:\n        0: keyword.escape\n    - match: z\n      scope: keyword.host\n  guest:\n    - match: x\n      {rule}\n  t:\n    - match: w\n      pop: 1\n"
+            )]);
+            let seen = columns(&set, "Stay", "oaxwzyz\n");
+            assert_eq!(seen[4], "source.stay", "{rule}");
+            assert_eq!(seen[5], "source.stay keyword.escape", "{rule}");
+            assert_eq!(seen[6], "source.stay keyword.host", "{rule}");
+        }
+    }
+
+    /// In an embed the scope of the guest is outside the `meta_scope` of its
+    /// `main`, as in a file of its own, and stays on a match that leaves it.
+    #[test]
+    fn an_embedded_main_has_the_scope_of_its_syntax_outermost() {
+        let host = "%YAML 1.2\n---\nname: Outside\nscope: source.outside\nversion: 2\ncontexts:\n  main:\n    - match: a\n      embed: scope:source.inside\n      escape: y\n";
+        let guest = "%YAML 1.2\n---\nname: Inside\nscope: source.inside\nversion: 2\ncontexts:\n  main:\n    - meta_scope: meta.inside\n    - match: r\n      set: main\n    - match: w\n      scope: keyword.leave\n      pop: 1\n";
+        let seen = columns(&set_of(&[host, guest]), "Outside", "axrxwxy\n");
+        assert_eq!(seen[1], "source.outside source.inside meta.inside");
+        assert_eq!(seen[3], seen[1]);
+        assert_eq!(seen[4], format!("{} keyword.leave", seen[1]));
+        assert_eq!(seen[5], "source.outside");
+    }
+
+    /// Opening the file's `main` is no part of a loop that reads nothing there.
+    #[test]
+    fn a_loop_goes_as_far_at_the_start_of_a_file() {
+        let set = set_of(&["%YAML 1.2\n---\nname: Loop\nscope: source.loop\nversion: 2\ncontexts:\n  main:\n    - match: '(?=a)'\n      push: c\n  c:\n    - meta_scope: meta.c\n    - match: ''\n      push: c\n"]);
+        let opened = |line| {
+            columns(&set, "Loop", line)
+                .last()
+                .unwrap()
+                .split(' ')
+                .count()
+        };
+        assert_eq!(opened("a\n"), opened("xa\n"));
+    }
+
+    /// Every definition of `testdata/sublime_probes/answers.json` against what
+    /// Sublime Text 4214 made of it: each way in and out of a context, one of
+    /// another syntax included, in both versions and in each mixed with the
+    /// other; what `extends` merges; references by path; and file names.
+    #[test]
+    fn the_probes_come_out_as_sublime_text_answered_them() {
+        let answers = include_str!("../testdata/sublime_probes/answers.json");
+        come_out_as_written(&serde_json::from_str(answers).unwrap(), "sublime_answers");
+    }
+
+    /// And where Sublime Text has it wrong, or refuses the definition, as this
+    /// means to answer: `sublime` is what it made of the same.
+    #[test]
+    fn the_differences_kept_on_purpose_stay() {
+        let ours = include_str!("../testdata/sublime_probes/differences.json");
+        let ours: Value = serde_json::from_str(ours).unwrap();
+        for (id, case) in ours.as_object().unwrap() {
+            assert_ne!(case["scopes"], case["sublime"], "{id} is no difference");
+        }
+        come_out_as_written(&ours, "sublime_differences");
+    }
+
+    fn come_out_as_written(answers: &Value, folder: &str) {
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
+        let mut wrong = Vec::new();
+        for (id, case) in answers.as_object().unwrap() {
+            let root = folder.join(id);
+            for (name, text) in case["files"].as_object().unwrap() {
+                let name = match name.ends_with(".sublime-settings") {
+                    true => name.clone(),
+                    false => format!("{name}.sublime-syntax"),
+                };
+                let path = root.join("Packages").join(id).join(name);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                let text = text.as_str().unwrap();
+                std::fs::write(path, text.replace("{DIR}", &format!("Packages/{id}"))).unwrap();
+            }
+            let set = SyntaxSet::load_from_folder(&root).unwrap();
+            for (name, wanted) in case["names"].as_object().into_iter().flatten() {
+                let found = set.find_syntax_by_file_name(name).map(|s| s.name.as_str());
+                if wanted.as_str() != Some("Plain Text") && found != wanted.as_str() {
+                    wrong.push(format!("{id}: {name} is {found:?}, not {wanted}"));
+                }
+            }
+            let Some(text) = case["text"].as_str() else {
+                continue;
+            };
+            let path = format!(
+                "Packages/{id}/{}.sublime-syntax",
+                case["syntax"].as_str().unwrap()
+            );
+            let syntax = &set.find_syntax_by_path(&path).expect("it loads").name;
+            let ours: Vec<String> = text
+                .split_inclusive('\n')
+                .enumerate()
+                .flat_map(|(row, line)| {
+                    let mut columns = rows_at(&set, syntax, text, row);
+                    columns.truncate(line.len());
+                    columns
+                })
+                .collect();
+            let theirs = case["scopes"].as_array().unwrap().iter().flat_map(|run| {
+                let scopes = run[1].as_str().unwrap();
+                std::iter::repeat_n(scopes, run[0].as_u64().unwrap() as usize)
+            });
+            if let Some((at, (ours, theirs))) = ours
+                .iter()
+                .zip(theirs)
+                .enumerate()
+                .find(|(_, (ours, theirs))| ours.as_str() != *theirs)
+            {
+                wrong.push(format!("{id}, {text:?} at {at}: {ours}, not {theirs}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// Sublime Text refuses each of these definitions, and its file has no
+    /// colour at all. Here the rest of it works, and a warning says what does not.
+    #[test]
+    fn a_mistake_costs_a_definition_only_itself() {
+        let other = "    - match: 'b'\n      scope: k.b\n";
+        for (rule, coloured) in [
+            ("- match: 'a'\n      scope: k.a\n      push: nowhere", true),
+            ("- match: 'a'\n      scope: k.a\n      set: nowhere", true),
+            (
+                "- match: 'a'\n      scope: k.a\n      push: [nowhere, nowhere]",
+                true,
+            ),
+            (
+                "- match: 'a'\n      scope: k.a\n      push: M.sublime-syntax#at_all",
+                true,
+            ),
+            ("- match: 'a'\n      scope: k.a\n      fail: nobody", true),
+            ("- match: '{{nothing}}a'\n      scope: k.a", true),
+            ("- match: 'a'\n      scope: k.a\n      embed: empty", true),
+            ("- match: ''\n      push: nowhere", false),
+            ("- match: 'a('\n      scope: k.a", false),
+            // Only a `pop` and an `escape` refer to what entered the context.
+            ("- match: 'a\\1'\n      scope: k.a", false),
+            ("- match: 'a'\n      scope: k.a\n      embed: empty\n      escape: '('", false),
+            ("- match: 'a'\n      scope: k.a\n      push:\n        - match: 'z('\n        - match: ''\n          pop: 1", true),
+            ("- meta_scope:", false),
+            ("- clear_scopes: 0", false),
+            ("- comment: no rule", false),
+        ] {
+            for version in [1, 2] {
+                let text = format!("name: M\nscope: source.m\nversion: {version}\ncontexts:\n  main:\n    {rule}\n{other}  empty:\n    - match: 'b'\n      scope: k.b\n      pop: 1\n");
+                let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mistakes");
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join("M.sublime-syntax"), text).unwrap();
+                let set = SyntaxSet::load_from_folder(&folder).unwrap();
+                assert_eq!(set.warnings().len(), 1, "{rule}: {:?}", set.warnings());
+                let columns = rows_at(&set, "M", "ab", 0);
+                assert_eq!(columns[0].ends_with("k.a"), coloured, "{rule}: {columns:?}");
+                assert!(columns[1].ends_with("k.b"), "{rule}: {columns:?}");
+            }
+        }
+    }
+
+    /// Of a child too, where the pattern may be its parent's, broken by a
+    /// variable of its own.
+    #[test]
+    fn a_pattern_an_extends_breaks_costs_its_rule() {
+        let base = "name: Base\nscope: source.base\nvariables:\n  v: a\ncontexts:\n  main:\n    - match: '{{v}}'\n      scope: k.a\n    - match: 'b'\n      scope: k.b\n";
+        let child = "name: Child\nscope: source.child\nextends: Base.sublime-syntax\nfirst_line_match: '{{v}}'\nvariables:\n  v: 'a('\n";
+        let set = set_of(&[base, child]);
+        assert_eq!(rows_at(&set, "Base", "ab", 0)[0], "source.base k.a");
+        assert_eq!(
+            rows_at(&set, "Child", "ab", 0)[..2],
+            ["source.child", "source.child k.b"]
+        );
+        assert_eq!(set.warnings().len(), 2, "{:?}", set.warnings());
+    }
+
+    /// Past ASCII too, on every engine.
+    #[test]
+    fn posix_classes_hold_what_unicode_says() {
+        for (class, text) in [
+            ("space", "\u{3000}"),
+            ("blank", "\u{a0}"),
+            ("punct", "«"),
+            ("word", "é"),
+            ("cntrl", "\u{85}"),
+            ("punct", "$"),
+            ("punct", "~"),
+        ] {
+            let set = set_of(&[&format!(
+                "name: P\nscope: source.p\ncontexts:\n  main:\n    - match: '[[:{class}:]]'\n      scope: k.x\n"
+            )]);
+            assert_eq!(
+                rows_at(&set, "P", text, 0)[0],
+                "source.p k.x",
+                "{class} {text:?}"
+            );
+        }
+    }
+
+    /// Each replay here opens the branch point the next one fails, for ever.
+    #[test]
+    fn replays_that_ask_for_replays_end() {
+        let set = set_of(&["name: L\nscope: source.l\ncontexts:\n  main:\n    - match: '(?=e)'\n      push: l\n  l:\n    - match: b\n      fail: p\n    - match: '(?=e)'\n      pop: 2\n      push: c\n  c:\n    - match: '(?=e)'\n      pop: 1\n      branch_point: p\n      branch: [l, c]\n"]);
+        let mut state = ParseState::new(set.find_syntax_by_name("L").unwrap());
+        state.parse_line("e\n", &set).unwrap();
+        let warnings = state.parse_line("b\n", &set).unwrap().warnings;
+        assert!(
+            warnings.iter().any(|one| one.contains("given up on")),
+            "{warnings:?}"
+        );
+        assert_eq!(
+            state.parse_line("b\n", &set).unwrap().warnings,
+            Vec::<String>::new()
+        );
+    }
+
+    /// Sublime Text refuses it. Here the rule colours, and takes nothing away.
+    #[test]
+    fn a_pop_of_none_leaves_the_stack() {
+        let set = set_of(&["name: P\nscope: source.p\ncontexts:\n  main:\n    - match: '\\('\n      push: c\n  c:\n    - meta_scope: m.s\n    - meta_content_scope: m.c\n    - match: a\n      scope: k.a\n      pop: 0\n    - match: '\\)'\n      pop: 1\n"]);
+        let columns = rows_at(&set, "P", "(a a)b", 0);
+        assert_eq!(columns[1], "source.p m.s m.c k.a");
+        assert_eq!(columns[3], "source.p m.s m.c k.a");
+        assert_eq!(columns[5], "source.p");
+    }
+
+    /// A set taken apart to add a syntax to it, which is how an editor adds a
+    /// user's to its own, gives that syntax what one build of them all does.
+    #[test]
+    fn what_a_later_syntax_extends_is_what_one_build_gives_it() {
+        let of = |name: &str, rest: &str| {
+            format!(
+                "name: {name}\nscope: source.{}\n{rest}",
+                name.to_lowercase()
+            )
+        };
+        let base = of("Base", "contexts:\n  main:\n    - include: k\n    - include: l\n  k:\n    - match: a\n      scope: base.a\n  l:\n    - match: b\n      scope: base.b\n      push:\n        - match: z\n          scope: base.z\n          pop: 1\n");
+        let one = of("One", "extends: Base.sublime-syntax\ncontexts:\n  l:\n    - meta_prepend: true\n    - match: c\n      scope: one.c\n      push:\n        - match: z\n          scope: one.z\n          pop: 1\n");
+        let two = of("Two", "extends: Base.sublime-syntax\nvariables: {v: x}\ncontexts:\n  k:\n    - match: a\n      scope: two.a\n  l:\n    - meta_append: true\n    - match: d\n      scope: two.d\n");
+        let child = of("Child", "extends: [One.sublime-syntax, Two.sublime-syntax]\ncontexts:\n  k:\n    - meta_append: true\n    - match: '{{v}}'\n      scope: child.v\n");
+        // Its pattern is whole only with what the child defines.
+        let hidden = of("Hidden", "hidden: true\ncontexts:\n  main:\n    - match: '{{open}}a'\n      scope: hidden.a\n    - match: '({{open}}'\n      scope: hidden.b\n");
+        let whole = of(
+            "Whole",
+            "extends: Hidden.sublime-syntax\nvariables: {open: 'b)'}\n",
+        );
+        let text = "a bz cz d x";
+        let wanted = ["child base.z one.c one.z two.a two.d child.v"];
+        let all = [&base, &one, &two, &hidden, &child, &whole].map(String::as_str);
+        let at_once = set_of(&all);
+        for built in 1..all.len() {
+            let mut builder = set_of(&all[..built]).into_builder();
+            for yaml in &all[built..] {
+                builder.add(SyntaxDefinition::load_from_str(yaml, None).unwrap());
+            }
+            let set = builder.build();
+            for (name, text) in [("Child", text), ("Two", text), ("Whole", "b ba")] {
+                let columns = rows_at(&set, name, text, 0);
+                assert_eq!(
+                    columns,
+                    rows_at(&at_once, name, text, 0),
+                    "{name}, {built} built first"
+                );
+            }
+        }
+        let columns = rows_at(&at_once, "Child", text, 0).join(" ");
+        for scope in wanted[0].split(' ').skip(1) {
+            assert!(columns.contains(scope), "{scope} in {columns}");
+        }
+        assert!(rows_at(&at_once, "Whole", "b", 0)[0].ends_with("hidden.b"));
+    }
+
+    /// A rule that enters `main` from the prototype, in a set as it was built
+    /// and in one built again from it.
+    #[test]
+    fn main_out_of_a_prototype_is_the_same_built_again() {
+        let yaml = "name: P\nscope: source.p\ncontexts:\n  prototype:\n    - match: '#'\n      scope: hash\n    - match: '\\{'\n      scope: k.o\n      push: main\n  main:\n    - match: '\\}'\n      pop: 1\n";
+        let user = "name: U\nscope: source.u\ncontexts:\n  main:\n    - match: a\n      push: scope:source.p\n";
+        let set = set_of(&[yaml]);
+        let mut builder = set.clone().into_builder();
+        builder.add(SyntaxDefinition::load_from_str(user, None).unwrap());
+        let columns = rows_at(&set, "P", "{#}#", 0);
+        assert!(columns[1].ends_with("hash"), "{columns:?}");
+        assert_eq!(rows_at(&builder.build(), "P", "{#}#", 0), columns);
     }
 }

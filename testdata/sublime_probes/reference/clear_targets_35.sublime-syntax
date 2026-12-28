@@ -1,0 +1,59 @@
+%YAML 1.2
+---
+name: Clear35
+scope: source.c35
+version: 2
+hidden: true
+contexts:
+  main:
+    - match: '(?=\S)'
+      push: grand
+  grand:
+    - meta_content_scope: grand.mcs
+    - match: 'G'
+      scope: kw.g
+      push: outer
+  outer:
+    - meta_content_scope: outer.mcs
+    - match: 'F'
+      scope: kw.f
+      push: parent
+  parent:
+    - meta_content_scope: parent.mcs
+    - match: '\('
+      scope: lparen
+      push: cur
+  cur:
+    - meta_scope: cur.ms
+    - meta_content_scope: cur.mcs
+    - match: ':'
+      scope: trigger
+      push: [body, helper, helper]
+    - match: '(?=\S)'
+      pop: 1
+  body:
+    - clear_scopes: 1
+    - meta_scope: body.ms
+    - match: '\w+'
+      scope: word
+      pop: 1
+  helper:
+    - match: '(?=\S)'
+      pop: 1
+  midms:
+    - meta_scope: mid.ms
+    - match: '(?=\S)'
+      pop: 1
+  midclr:
+    - clear_scopes: 1
+    - match: '(?=\S)'
+      pop: 1
+  midmcs:
+    - meta_content_scope: mid.mcs
+    - match: '(?=\S)'
+      pop: 1
+  midboth:
+    - clear_scopes: 1
+    - meta_scope: mid.ms
+    - match: '(?=\S)'
+      pop: 1

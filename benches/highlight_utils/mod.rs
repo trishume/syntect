@@ -1,6 +1,7 @@
 use syntect::easy::HighlightLines;
 use syntect::highlighting::Theme;
 use syntect::parsing::{SyntaxReference, SyntaxSet};
+use syntect::util::LinesWithEndings;
 
 /// Common helper for benchmarking highlighting.
 pub fn do_highlight(
@@ -11,7 +12,7 @@ pub fn do_highlight(
 ) -> usize {
     let mut h = HighlightLines::new(syntax, theme);
     let mut count = 0;
-    for line in s.lines() {
+    for line in LinesWithEndings::from(s) {
         let regions = h.highlight_line(line, syntax_set).unwrap();
         count += regions.len();
     }

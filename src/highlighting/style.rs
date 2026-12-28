@@ -79,6 +79,12 @@ impl FontStyle {
     pub const UNDERLINE: Self = Self { bits: 2 };
     /// Italic font style
     pub const ITALIC: Self = Self { bits: 4 };
+    /// Underlined with a dotted line: Sublime Text's `stippled_underline`
+    pub const STIPPLED_UNDERLINE: Self = Self { bits: 8 };
+    /// Underlined with a wavy line: Sublime Text's `squiggly_underline`
+    pub const SQUIGGLY_UNDERLINE: Self = Self { bits: 16 };
+    /// Drawn with a glow in its own colour: Sublime Text's `glow`
+    pub const GLOW: Self = Self { bits: 32 };
 
     /// Returns an empty set of flags.
     pub const fn empty() -> Self {
@@ -87,7 +93,12 @@ impl FontStyle {
 
     /// Returns the set containing all flags.
     pub const fn all() -> Self {
-        let bits = Self::BOLD.bits | Self::UNDERLINE.bits | Self::ITALIC.bits;
+        let bits = Self::BOLD.bits
+            | Self::UNDERLINE.bits
+            | Self::ITALIC.bits
+            | Self::STIPPLED_UNDERLINE.bits
+            | Self::SQUIGGLY_UNDERLINE.bits
+            | Self::GLOW.bits;
         Self { bits }
     }
 
@@ -269,6 +280,9 @@ impl fmt::Debug for FontStyle {
             (Self::BOLD, "BOLD"),
             (Self::UNDERLINE, "UNDERLINE"),
             (Self::ITALIC, "ITALIC"),
+            (Self::STIPPLED_UNDERLINE, "STIPPLED_UNDERLINE"),
+            (Self::SQUIGGLY_UNDERLINE, "SQUIGGLY_UNDERLINE"),
+            (Self::GLOW, "GLOW"),
         ];
         for (flag, flag_str) in pairs {
             if self.contains(flag) {

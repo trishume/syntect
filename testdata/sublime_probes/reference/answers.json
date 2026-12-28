@@ -274,6 +274,1155 @@
   "line": "ab",
   "loaded": true
  },
+ "clear_targets_1": {
+  "coloured": true,
+  "columns": [
+   "source.c1 grand.mcs kw.g",
+   "source.c1 grand.mcs outer.mcs kw.f",
+   "source.c1 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c1 grand.mcs body.ms trigger",
+   "source.c1 grand.mcs outer.mcs body.ms word",
+   "source.c1 grand.mcs outer.mcs body.ms word",
+   "source.c1 grand.mcs outer.mcs body.ms word",
+   "source.c1 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_10": {
+  "coloured": true,
+  "columns": [
+   "source.c10 grand.mcs kw.g",
+   "source.c10 grand.mcs outer.mcs kw.f",
+   "source.c10 grand.mcs outer.mcs parent.mcs cur.ms lparen",
+   "source.c10 grand.mcs outer.mcs parent.mcs body.ms trigger",
+   "source.c10 grand.mcs outer.mcs body.ms word",
+   "source.c10 grand.mcs outer.mcs body.ms word",
+   "source.c10 grand.mcs outer.mcs body.ms word",
+   "source.c10 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_11": {
+  "coloured": true,
+  "columns": [
+   "source.c11 grand.mcs kw.g",
+   "source.c11 grand.mcs outer.mcs kw.f",
+   "source.c11 grand.mcs outer.mcs parent.mcs lparen",
+   "body.ms trigger",
+   "source.c11 grand.mcs outer.mcs body.ms word",
+   "source.c11 grand.mcs outer.mcs body.ms word",
+   "source.c11 grand.mcs outer.mcs body.ms word",
+   "source.c11 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_12": {
+  "coloured": true,
+  "columns": [
+   "source.c12 grand.mcs kw.g",
+   "source.c12 grand.mcs outer.mcs kw.f",
+   "source.c12 grand.mcs outer.mcs parent.mcs lparen",
+   "body.ms trigger",
+   "body.ms word",
+   "body.ms word",
+   "body.ms word",
+   "source.c12 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_13": {
+  "coloured": true,
+  "columns": [
+   "source.c13 grand.mcs kw.g",
+   "source.c13 grand.mcs outer.mcs kw.f",
+   "source.c13 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c13 body.ms trigger",
+   "source.c13 body.ms word",
+   "source.c13 body.ms word",
+   "source.c13 body.ms word",
+   "source.c13 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_14": {
+  "coloured": true,
+  "columns": [
+   "source.c14 grand.mcs kw.g",
+   "source.c14 grand.mcs outer.mcs kw.f",
+   "source.c14 grand.mcs outer.mcs parent.mcs lparen",
+   "body.ms trigger",
+   "body.ms word",
+   "body.ms word",
+   "body.ms word",
+   "source.c14 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_15": {
+  "coloured": true,
+  "columns": [
+   "source.c15 grand.mcs kw.g",
+   "source.c15 grand.mcs outer.mcs kw.f",
+   "source.c15 grand.mcs outer.mcs parent.mcs lparen",
+   "body.ms trigger",
+   "source.c15 body.ms word",
+   "source.c15 body.ms word",
+   "source.c15 body.ms word",
+   "source.c15 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_16": {
+  "coloured": false,
+  "columns": [],
+  "line": "GF(:foo",
+  "loaded": false
+ },
+ "clear_targets_17": {
+  "coloured": false,
+  "columns": [],
+  "line": "GF(:foo",
+  "loaded": false
+ },
+ "clear_targets_18": {
+  "coloured": true,
+  "columns": [
+   "source.c18 grand.mcs kw.g",
+   "source.c18 grand.mcs outer.mcs kw.f",
+   "source.c18 grand.mcs outer.mcs parent.mcs cur.ms lparen",
+   "source.c18 grand.mcs outer.mcs parent.mcs body.ms trigger",
+   "source.c18 grand.mcs outer.mcs body.ms word",
+   "source.c18 grand.mcs outer.mcs body.ms word",
+   "source.c18 grand.mcs outer.mcs body.ms word",
+   "source.c18 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_19": {
+  "coloured": true,
+  "columns": [
+   "source.c19 grand.mcs kw.g",
+   "source.c19 grand.mcs outer.mcs kw.f",
+   "source.c19 grand.mcs outer.mcs parent.mcs cur.ms lparen",
+   "source.c19 grand.mcs outer.mcs parent.mcs body.ms trigger",
+   "source.c19 grand.mcs outer.mcs body.ms word",
+   "source.c19 grand.mcs outer.mcs body.ms word",
+   "source.c19 grand.mcs outer.mcs body.ms word",
+   "source.c19 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_2": {
+  "coloured": true,
+  "columns": [
+   "source.c2 grand.mcs kw.g",
+   "source.c2 grand.mcs outer.mcs kw.f",
+   "source.c2 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c2 grand.mcs outer.mcs body.ms trigger",
+   "source.c2 grand.mcs outer.mcs body.ms word",
+   "source.c2 grand.mcs outer.mcs body.ms word",
+   "source.c2 grand.mcs outer.mcs body.ms word",
+   "source.c2 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_20": {
+  "coloured": true,
+  "columns": [
+   "source.c20 grand.mcs kw.g",
+   "source.c20 grand.mcs outer.mcs kw.f",
+   "source.c20 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c20 grand.mcs outer.mcs trigger",
+   "source.c20 grand.mcs outer.mcs word",
+   "source.c20 grand.mcs outer.mcs word",
+   "source.c20 grand.mcs outer.mcs word",
+   "source.c20 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_21": {
+  "coloured": true,
+  "columns": [
+   "source.c21 grand.mcs kw.g",
+   "source.c21 grand.mcs outer.mcs kw.f",
+   "source.c21 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c21 grand.mcs outer.mcs trigger",
+   "source.c21 grand.mcs outer.mcs word",
+   "source.c21 grand.mcs outer.mcs word",
+   "source.c21 grand.mcs outer.mcs word",
+   "source.c21 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_22": {
+  "coloured": true,
+  "columns": [
+   "source.c22 grand.mcs kw.g",
+   "source.c22 grand.mcs outer.mcs kw.f",
+   "source.c22 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c22 grand.mcs outer.mcs trigger",
+   "source.c22 grand.mcs outer.mcs word",
+   "source.c22 grand.mcs outer.mcs word",
+   "source.c22 grand.mcs outer.mcs word",
+   "source.c22 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_23": {
+  "coloured": true,
+  "columns": [
+   "source.c23 grand.mcs kw.g",
+   "source.c23 grand.mcs outer.mcs kw.f",
+   "source.c23 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c23 body.ms mid.ms trigger",
+   "source.c23 grand.mcs outer.mcs body.ms word",
+   "source.c23 grand.mcs outer.mcs body.ms word",
+   "source.c23 grand.mcs outer.mcs body.ms word",
+   "source.c23 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_24": {
+  "coloured": true,
+  "columns": [
+   "source.c24 grand.mcs kw.g",
+   "source.c24 grand.mcs outer.mcs kw.f",
+   "source.c24 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c24 grand.mcs outer.mcs trigger",
+   "source.c24 grand.mcs outer.mcs body.ms word",
+   "source.c24 grand.mcs outer.mcs body.ms word",
+   "source.c24 grand.mcs outer.mcs body.ms word",
+   "source.c24 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_25": {
+  "coloured": true,
+  "columns": [
+   "source.c25 grand.mcs kw.g",
+   "source.c25 grand.mcs outer.mcs kw.f",
+   "source.c25 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c25 body.ms trigger",
+   "source.c25 grand.mcs outer.mcs body.ms word",
+   "source.c25 grand.mcs outer.mcs body.ms word",
+   "source.c25 grand.mcs outer.mcs body.ms word",
+   "source.c25 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_26": {
+  "coloured": true,
+  "columns": [
+   "source.c26 grand.mcs kw.g",
+   "source.c26 grand.mcs outer.mcs kw.f",
+   "source.c26 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c26 grand.mcs trigger",
+   "source.c26 grand.mcs outer.mcs body.ms word",
+   "source.c26 grand.mcs outer.mcs body.ms word",
+   "source.c26 grand.mcs outer.mcs body.ms word",
+   "source.c26 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_27": {
+  "coloured": true,
+  "columns": [
+   "source.c27 grand.mcs kw.g",
+   "source.c27 grand.mcs outer.mcs kw.f",
+   "source.c27 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c27 grand.mcs outer.mcs mid.ms trigger",
+   "source.c27 grand.mcs outer.mcs body.ms word",
+   "source.c27 grand.mcs outer.mcs body.ms word",
+   "source.c27 grand.mcs outer.mcs body.ms word",
+   "source.c27 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_28": {
+  "coloured": true,
+  "columns": [
+   "source.c28 grand.mcs kw.g",
+   "source.c28 grand.mcs outer.mcs kw.f",
+   "source.c28 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c28 grand.mcs mid.ms trigger",
+   "source.c28 grand.mcs outer.mcs body.ms word",
+   "source.c28 grand.mcs outer.mcs body.ms word",
+   "source.c28 grand.mcs outer.mcs body.ms word",
+   "source.c28 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_29": {
+  "coloured": true,
+  "columns": [
+   "source.c29 grand.mcs kw.g",
+   "source.c29 grand.mcs outer.mcs kw.f",
+   "source.c29 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c29 grand.mcs body.ms mid.ms trigger",
+   "source.c29 grand.mcs outer.mcs body.ms word",
+   "source.c29 grand.mcs outer.mcs body.ms word",
+   "source.c29 grand.mcs outer.mcs body.ms word",
+   "source.c29 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_3": {
+  "coloured": true,
+  "columns": [
+   "source.c3 grand.mcs kw.g",
+   "source.c3 grand.mcs outer.mcs kw.f",
+   "source.c3 grand.mcs outer.mcs parent.mcs lparen",
+   "body.ms trigger",
+   "source.c3 grand.mcs body.ms word",
+   "source.c3 grand.mcs body.ms word",
+   "source.c3 grand.mcs body.ms word",
+   "source.c3 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_30": {
+  "coloured": true,
+  "columns": [
+   "source.c30 grand.mcs kw.g",
+   "source.c30 grand.mcs outer.mcs kw.f",
+   "source.c30 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c30 grand.mcs outer.mcs parent.mcs body.ms trigger",
+   "source.c30 grand.mcs outer.mcs parent.mcs body.ms word",
+   "source.c30 grand.mcs outer.mcs parent.mcs body.ms word",
+   "source.c30 grand.mcs outer.mcs parent.mcs body.ms word",
+   "source.c30 grand.mcs outer.mcs parent.mcs cur.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_31": {
+  "coloured": true,
+  "columns": [
+   "source.c31 grand.mcs kw.g",
+   "source.c31 grand.mcs outer.mcs kw.f",
+   "source.c31 grand.mcs outer.mcs parent.mcs cur.ms lparen",
+   "source.c31 grand.mcs outer.mcs parent.mcs body.ms trigger",
+   "source.c31 grand.mcs outer.mcs parent.mcs body.ms word",
+   "source.c31 grand.mcs outer.mcs parent.mcs body.ms word",
+   "source.c31 grand.mcs outer.mcs parent.mcs body.ms word",
+   "source.c31 grand.mcs outer.mcs parent.mcs cur.ms"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_32": {
+  "coloured": true,
+  "columns": [
+   "source.c32 grand.mcs kw.g",
+   "source.c32 grand.mcs outer.mcs kw.f",
+   "source.c32 grand.mcs outer.mcs parent.mcs cur.ms lparen",
+   "source.c32 grand.mcs outer.mcs parent.mcs cur.ms body.ms trigger",
+   "source.c32 grand.mcs outer.mcs parent.mcs cur.ms body.ms word",
+   "source.c32 grand.mcs outer.mcs parent.mcs cur.ms body.ms word",
+   "source.c32 grand.mcs outer.mcs parent.mcs cur.ms body.ms word",
+   "source.c32 grand.mcs outer.mcs parent.mcs cur.ms cur.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_33": {
+  "coloured": true,
+  "columns": [
+   "source.c33 grand.mcs kw.g",
+   "source.c33 grand.mcs outer.mcs kw.f",
+   "source.c33 grand.mcs outer.mcs parent.mcs cur.ms lparen",
+   "source.c33 grand.mcs outer.mcs parent.mcs body.ms trigger",
+   "source.c33 grand.mcs outer.mcs body.ms word",
+   "source.c33 grand.mcs outer.mcs body.ms word",
+   "source.c33 grand.mcs outer.mcs body.ms word",
+   "source.c33 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_34": {
+  "coloured": true,
+  "columns": [
+   "source.c34 grand.mcs kw.g",
+   "source.c34 grand.mcs outer.mcs kw.f",
+   "source.c34 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c34 grand.mcs outer.mcs parent.mcs body.ms trigger",
+   "source.c34 grand.mcs outer.mcs parent.mcs body.ms word",
+   "source.c34 grand.mcs outer.mcs parent.mcs body.ms word",
+   "source.c34 grand.mcs outer.mcs parent.mcs body.ms word",
+   "source.c34 grand.mcs outer.mcs parent.mcs cur.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_35": {
+  "coloured": true,
+  "columns": [
+   "source.c35 grand.mcs kw.g",
+   "source.c35 grand.mcs outer.mcs kw.f",
+   "source.c35 grand.mcs outer.mcs parent.mcs cur.ms lparen",
+   "source.c35 grand.mcs outer.mcs parent.mcs cur.ms body.ms trigger",
+   "source.c35 grand.mcs outer.mcs parent.mcs cur.ms body.ms word",
+   "source.c35 grand.mcs outer.mcs parent.mcs cur.ms body.ms word",
+   "source.c35 grand.mcs outer.mcs parent.mcs cur.ms body.ms word",
+   "source.c35 grand.mcs outer.mcs parent.mcs cur.ms cur.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_4": {
+  "coloured": true,
+  "columns": [
+   "source.c4 grand.mcs kw.g",
+   "source.c4 grand.mcs outer.mcs kw.f",
+   "source.c4 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c4 grand.mcs outer.mcs body.ms trigger",
+   "source.c4 grand.mcs outer.mcs body.ms word",
+   "source.c4 grand.mcs outer.mcs body.ms word",
+   "source.c4 grand.mcs outer.mcs body.ms word",
+   "source.c4 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_40": {
+  "coloured": true,
+  "columns": [
+   "source.c40 grand.mcs kw.g",
+   "source.c40 grand.mcs outer.mcs kw.f",
+   "source.c40 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c40 grand.mcs outer.mcs trigger",
+   "source.c40 grand.mcs outer.mcs body.ms word",
+   "source.c40 grand.mcs outer.mcs body.ms word",
+   "source.c40 grand.mcs outer.mcs body.ms word",
+   "source.c40 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_41": {
+  "coloured": true,
+  "columns": [
+   "source.c41 grand.mcs kw.g",
+   "source.c41 grand.mcs outer.mcs kw.f",
+   "source.c41 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c41 grand.mcs outer.mcs mid.ms trigger",
+   "source.c41 grand.mcs outer.mcs body.ms word",
+   "source.c41 grand.mcs outer.mcs body.ms word",
+   "source.c41 grand.mcs outer.mcs body.ms word",
+   "source.c41 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_42": {
+  "coloured": true,
+  "columns": [
+   "source.c42 grand.mcs kw.g",
+   "source.c42 grand.mcs outer.mcs kw.f",
+   "source.c42 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c42 grand.mcs body.ms trigger",
+   "source.c42 grand.mcs body.ms word",
+   "source.c42 grand.mcs body.ms word",
+   "source.c42 grand.mcs body.ms word",
+   "source.c42 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_43": {
+  "coloured": true,
+  "columns": [
+   "source.c43 grand.mcs kw.g",
+   "source.c43 grand.mcs outer.mcs kw.f",
+   "source.c43 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c43 grand.mcs outer.mcs body.ms trigger",
+   "source.c43 grand.mcs outer.mcs body.ms word",
+   "source.c43 grand.mcs outer.mcs body.ms word",
+   "source.c43 grand.mcs outer.mcs body.ms word",
+   "source.c43 grand.mcs outer.mcs mid.ms"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_44": {
+  "coloured": true,
+  "columns": [
+   "source.c44 grand.mcs kw.g",
+   "source.c44 grand.mcs outer.mcs kw.f",
+   "source.c44 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c44 grand.mcs outer.mcs trigger",
+   "source.c44 grand.mcs outer.mcs body.ms word",
+   "source.c44 grand.mcs outer.mcs body.ms word",
+   "source.c44 grand.mcs outer.mcs body.ms word",
+   "source.c44 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_45": {
+  "coloured": true,
+  "columns": [
+   "source.c45 grand.mcs kw.g",
+   "source.c45 grand.mcs outer.mcs kw.f",
+   "source.c45 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c45 grand.mcs trigger",
+   "source.c45 grand.mcs outer.mcs word",
+   "source.c45 grand.mcs outer.mcs word",
+   "source.c45 grand.mcs outer.mcs word",
+   "source.c45 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_46": {
+  "coloured": true,
+  "columns": [
+   "source.c46 grand.mcs kw.g",
+   "source.c46 grand.mcs outer.mcs kw.f",
+   "source.c46 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c46 grand.mcs outer.mcs mid.ms trigger",
+   "source.c46 grand.mcs outer.mcs body.ms word",
+   "source.c46 grand.mcs outer.mcs body.ms word",
+   "source.c46 grand.mcs outer.mcs body.ms word",
+   "source.c46 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_47": {
+  "coloured": true,
+  "columns": [
+   "source.c47 grand.mcs kw.g",
+   "source.c47 grand.mcs outer.mcs kw.f",
+   "source.c47 grand.mcs outer.mcs parent.mcs cur.ms lparen",
+   "source.c47 grand.mcs outer.mcs parent.mcs mid.ms trigger",
+   "source.c47 grand.mcs outer.mcs body.ms word",
+   "source.c47 grand.mcs outer.mcs body.ms word",
+   "source.c47 grand.mcs outer.mcs body.ms word",
+   "source.c47 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_48": {
+  "coloured": true,
+  "columns": [
+   "source.c48 grand.mcs kw.g",
+   "source.c48 grand.mcs outer.mcs kw.f",
+   "source.c48 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c48 grand.mcs mid.ms trigger",
+   "source.c48 grand.mcs outer.mcs body.ms word",
+   "source.c48 grand.mcs outer.mcs body.ms word",
+   "source.c48 grand.mcs outer.mcs body.ms word",
+   "source.c48 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_49": {
+  "coloured": true,
+  "columns": [
+   "source.c49 grand.mcs kw.g",
+   "source.c49 grand.mcs outer.mcs kw.f",
+   "source.c49 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c49 grand.mcs outer.mcs mid.ms trigger",
+   "source.c49 grand.mcs outer.mcs parent.mcs",
+   "source.c49 grand.mcs outer.mcs parent.mcs",
+   "source.c49 grand.mcs outer.mcs parent.mcs",
+   "source.c49 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_5": {
+  "coloured": true,
+  "columns": [
+   "source.c5 grand.mcs kw.g",
+   "source.c5 grand.mcs outer.mcs kw.f",
+   "source.c5 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c5 grand.mcs body.ms trigger",
+   "source.c5 grand.mcs outer.mcs body.ms word",
+   "source.c5 grand.mcs outer.mcs body.ms word",
+   "source.c5 grand.mcs outer.mcs body.ms word",
+   "source.c5 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_6": {
+  "coloured": true,
+  "columns": [
+   "source.c6 grand.mcs kw.g",
+   "source.c6 grand.mcs outer.mcs kw.f",
+   "source.c6 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c6 grand.mcs body.ms trigger",
+   "source.c6 grand.mcs outer.mcs body.ms word",
+   "source.c6 grand.mcs outer.mcs body.ms word",
+   "source.c6 grand.mcs outer.mcs body.ms word",
+   "source.c6 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_60": {
+  "coloured": true,
+  "columns": [
+   "source.c60 grand.mcs kw.g",
+   "source.c60 grand.mcs outer.mcs kw.f",
+   "source.c60 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c60 grand.mcs outer.mcs body.ms trigger",
+   "source.c60 grand.mcs body.ms word",
+   "source.c60 grand.mcs body.ms word",
+   "source.c60 grand.mcs body.ms word",
+   "source.c60 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_61": {
+  "coloured": true,
+  "columns": [
+   "source.c61 grand.mcs kw.g",
+   "source.c61 grand.mcs outer.mcs kw.f",
+   "source.c61 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c61 grand.mcs body.ms trigger",
+   "source.c61 grand.mcs body.ms word",
+   "source.c61 grand.mcs body.ms word",
+   "source.c61 grand.mcs body.ms word",
+   "source.c61 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_62": {
+  "coloured": true,
+  "columns": [
+   "source.c62 grand.mcs kw.g",
+   "source.c62 grand.mcs outer.mcs kw.f",
+   "source.c62 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c62 body.ms trigger",
+   "source.c62 grand.mcs body.ms word",
+   "source.c62 grand.mcs body.ms word",
+   "source.c62 grand.mcs body.ms word",
+   "source.c62 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_63": {
+  "coloured": true,
+  "columns": [
+   "source.c63 grand.mcs kw.g",
+   "source.c63 grand.mcs outer.mcs kw.f",
+   "source.c63 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c63 grand.mcs body.ms trigger",
+   "source.c63 grand.mcs body.ms word",
+   "source.c63 grand.mcs body.ms word",
+   "source.c63 grand.mcs body.ms word",
+   "source.c63 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_64": {
+  "coloured": true,
+  "columns": [
+   "source.c64 grand.mcs kw.g",
+   "source.c64 grand.mcs outer.mcs kw.f",
+   "source.c64 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c64 grand.mcs body.ms trigger",
+   "source.c64 grand.mcs outer.mcs body.ms word",
+   "source.c64 grand.mcs outer.mcs body.ms word",
+   "source.c64 grand.mcs outer.mcs body.ms word",
+   "source.c64 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_65": {
+  "coloured": true,
+  "columns": [
+   "source.c65 grand.mcs kw.g",
+   "source.c65 grand.mcs outer.mcs kw.f",
+   "source.c65 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c65 grand.mcs outer.mcs trigger",
+   "source.c65 grand.mcs word",
+   "source.c65 grand.mcs word",
+   "source.c65 grand.mcs word",
+   "source.c65 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_66": {
+  "coloured": true,
+  "columns": [
+   "source.c66 grand.mcs kw.g",
+   "source.c66 grand.mcs outer.mcs kw.f",
+   "source.c66 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c66 grand.mcs body.ms trigger",
+   "source.c66 body.ms word",
+   "source.c66 body.ms word",
+   "source.c66 body.ms word",
+   "source.c66 grand.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_67": {
+  "coloured": true,
+  "columns": [
+   "source.c67 grand.mcs kw.g",
+   "source.c67 grand.mcs outer.mcs kw.f",
+   "source.c67 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c67 grand.mcs outer.mcs body.ms trigger",
+   "source.c67 grand.mcs body.ms word",
+   "source.c67 grand.mcs body.ms word",
+   "source.c67 grand.mcs body.ms word",
+   "source.c67 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_68": {
+  "coloured": true,
+  "columns": [
+   "source.c68 grand.mcs kw.g",
+   "source.c68 grand.mcs outer.mcs parent.ms kw.f",
+   "source.c68 grand.mcs outer.mcs parent.ms lparen",
+   "source.c68 grand.mcs body.ms trigger",
+   "source.c68 grand.mcs body.ms word",
+   "source.c68 grand.mcs body.ms word",
+   "source.c68 grand.mcs body.ms word",
+   "source.c68 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_69": {
+  "coloured": true,
+  "columns": [
+   "source.c69 grand.mcs kw.g",
+   "source.c69 grand.mcs outer.mcs kw.f",
+   "source.c69 grand.mcs outer.mcs parent.mcs lparen",
+   "body.ms trigger",
+   "source.c69 body.ms word",
+   "source.c69 body.ms word",
+   "source.c69 body.ms word",
+   "source.c69 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_7": {
+  "coloured": true,
+  "columns": [
+   "source.c7 grand.mcs kw.g",
+   "source.c7 grand.mcs outer.mcs kw.f",
+   "source.c7 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c7 grand.mcs body.ms trigger",
+   "source.c7 grand.mcs outer.mcs body.ms word",
+   "source.c7 grand.mcs outer.mcs body.ms word",
+   "source.c7 grand.mcs outer.mcs body.ms word",
+   "source.c7 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_70": {
+  "coloured": true,
+  "columns": [
+   "source.c70 grand.mcs kw.g",
+   "source.c70 grand.mcs outer.mcs kw.f",
+   "source.c70 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c70 body.ms trigger",
+   "source.c70 grand.mcs body.ms word",
+   "source.c70 grand.mcs body.ms word",
+   "source.c70 grand.mcs body.ms word",
+   "source.c70 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_71": {
+  "coloured": true,
+  "columns": [
+   "source.c71 grand.mcs kw.g",
+   "source.c71 grand.mcs outer.mcs kw.f",
+   "source.c71 grand.mcs outer.mcs parent.mcs cur.ms lparen",
+   "source.c71 grand.mcs outer.mcs parent.mcs body.ms trigger",
+   "source.c71 grand.mcs body.ms word",
+   "source.c71 grand.mcs body.ms word",
+   "source.c71 grand.mcs body.ms word",
+   "source.c71 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_72": {
+  "coloured": true,
+  "columns": [
+   "source.c72 grand.mcs kw.g",
+   "source.c72 grand.mcs outer.mcs kw.f",
+   "source.c72 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c72 grand.mcs body.ms trigger",
+   "source.c72 grand.mcs body.ms word",
+   "source.c72 grand.mcs body.ms word",
+   "source.c72 grand.mcs body.ms word",
+   "source.c72 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_73": {
+  "coloured": true,
+  "columns": [
+   "source.c73 grand.mcs kw.g",
+   "source.c73 grand.mcs outer.mcs kw.f",
+   "source.c73 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c73 grand.mcs outer.mcs parent.mcs body.ms trigger",
+   "source.c73 grand.mcs body.ms word",
+   "source.c73 grand.mcs body.ms word",
+   "source.c73 grand.mcs body.ms word",
+   "source.c73 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_74": {
+  "coloured": true,
+  "columns": [
+   "source.c74 grand.mcs kw.g",
+   "source.c74 grand.mcs outer.mcs kw.f",
+   "source.c74 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c74 grand.mcs outer.mcs trigger",
+   "source.c74 grand.mcs body.ms word",
+   "source.c74 grand.mcs body.ms word",
+   "source.c74 grand.mcs body.ms word",
+   "source.c74 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_75": {
+  "coloured": true,
+  "columns": [
+   "source.c75 grand.mcs kw.g",
+   "source.c75 grand.mcs outer.mcs parent.ms kw.f",
+   "source.c75 grand.mcs outer.mcs parent.ms lparen",
+   "source.c75 body.ms trigger",
+   "source.c75 grand.mcs body.ms word",
+   "source.c75 grand.mcs body.ms word",
+   "source.c75 grand.mcs body.ms word",
+   "source.c75 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_76": {
+  "coloured": true,
+  "columns": [
+   "source.c76 grand.mcs kw.g",
+   "source.c76 grand.mcs outer.mcs kw.f",
+   "source.c76 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c76 grand.mcs outer.mcs body.ms trigger",
+   "source.c76 grand.mcs outer.mcs body.ms word",
+   "source.c76 grand.mcs outer.mcs body.ms word",
+   "source.c76 grand.mcs outer.mcs body.ms word",
+   "source.c76 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_77": {
+  "coloured": true,
+  "columns": [
+   "source.c77 grand.mcs kw.g",
+   "source.c77 grand.mcs outer.mcs kw.f",
+   "source.c77 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c77 grand.mcs outer.mcs parent.mcs mid.ms trigger",
+   "source.c77 grand.mcs outer.mcs",
+   "source.c77 grand.mcs outer.mcs",
+   "source.c77 grand.mcs outer.mcs",
+   "source.c77 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_78": {
+  "coloured": true,
+  "columns": [
+   "source.c78 grand.mcs kw.g",
+   "source.c78 grand.mcs outer.mcs parent.ms kw.f",
+   "source.c78 grand.mcs outer.mcs parent.ms lparen",
+   "source.c78 grand.mcs outer.mcs mid.ms trigger",
+   "source.c78 grand.mcs outer.mcs",
+   "source.c78 grand.mcs outer.mcs",
+   "source.c78 grand.mcs outer.mcs",
+   "source.c78 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_79": {
+  "coloured": true,
+  "columns": [
+   "source.c79 grand.mcs kw.g",
+   "source.c79 grand.mcs outer.mcs kw.f",
+   "source.c79 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c79 grand.mcs outer.mcs parent.mcs mid.ms trigger",
+   "source.c79 grand.mcs outer.mcs",
+   "source.c79 grand.mcs outer.mcs",
+   "source.c79 grand.mcs outer.mcs",
+   "source.c79 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_8": {
+  "coloured": true,
+  "columns": [
+   "source.c8 grand.mcs kw.g",
+   "source.c8 grand.mcs outer.mcs kw.f",
+   "source.c8 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c8 grand.mcs outer.mcs parent.mcs body.ms trigger",
+   "source.c8 grand.mcs outer.mcs body.ms word",
+   "source.c8 grand.mcs outer.mcs body.ms word",
+   "source.c8 grand.mcs outer.mcs body.ms word",
+   "source.c8 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_80": {
+  "coloured": true,
+  "columns": [
+   "source.c80 grand.mcs kw.g",
+   "source.c80 grand.mcs outer.mcs kw.f",
+   "source.c80 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c80 grand.mcs outer.mcs parent.mcs mid.ms trigger",
+   "source.c80 grand.mcs outer.mcs parent.mcs",
+   "source.c80 grand.mcs outer.mcs parent.mcs",
+   "source.c80 grand.mcs outer.mcs parent.mcs",
+   "source.c80 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_81": {
+  "coloured": true,
+  "columns": [
+   "source.c81 grand.mcs kw.g",
+   "source.c81 grand.mcs outer.mcs kw.f",
+   "source.c81 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c81 grand.mcs outer.mcs parent.mcs mid.ms trigger",
+   "source.c81 grand.mcs",
+   "source.c81 grand.mcs",
+   "source.c81 grand.mcs",
+   "source.c81 grand.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_82": {
+  "coloured": true,
+  "columns": [
+   "source.c82 grand.mcs kw.g",
+   "source.c82 grand.mcs outer.mcs parent.ms kw.f",
+   "source.c82 grand.mcs outer.mcs parent.ms parent.mcs lparen",
+   "source.c82 grand.mcs outer.mcs parent.ms mid.ms trigger",
+   "source.c82 grand.mcs outer.mcs",
+   "source.c82 grand.mcs outer.mcs",
+   "source.c82 grand.mcs outer.mcs",
+   "source.c82 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_83": {
+  "coloured": true,
+  "columns": [
+   "source.c83 grand.mcs kw.g",
+   "source.c83 grand.mcs outer.mcs kw.f",
+   "source.c83 grand.mcs outer.mcs parent.mcs cur.ms lparen",
+   "source.c83 grand.mcs outer.mcs parent.mcs cur.mcs mid.ms trigger",
+   "source.c83 grand.mcs outer.mcs",
+   "source.c83 grand.mcs outer.mcs",
+   "source.c83 grand.mcs outer.mcs",
+   "source.c83 grand.mcs outer.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_84": {
+  "coloured": true,
+  "columns": [
+   "source.c84 grand.mcs kw.g",
+   "source.c84 grand.mcs outer.mcs kw.f",
+   "source.c84 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c84 grand.mcs outer.mcs trigger",
+   "source.c84 grand.mcs outer.mcs parent.mcs",
+   "source.c84 grand.mcs outer.mcs parent.mcs",
+   "source.c84 grand.mcs outer.mcs parent.mcs",
+   "source.c84 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_85": {
+  "coloured": true,
+  "columns": [
+   "source.c85 grand.mcs kw.g",
+   "source.c85 grand.mcs outer.mcs kw.f",
+   "source.c85 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c85 grand.mcs outer.mcs trigger",
+   "source.c85 grand.mcs outer.mcs parent.mcs",
+   "source.c85 grand.mcs outer.mcs parent.mcs",
+   "source.c85 grand.mcs outer.mcs parent.mcs",
+   "source.c85 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_86": {
+  "coloured": true,
+  "columns": [
+   "source.c86 grand.mcs kw.g",
+   "source.c86 grand.mcs outer.mcs kw.f",
+   "source.c86 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c86 grand.mcs outer.mcs parent.mcs trigger",
+   "source.c86 grand.mcs outer.mcs parent.mcs",
+   "source.c86 grand.mcs outer.mcs parent.mcs",
+   "source.c86 grand.mcs outer.mcs parent.mcs",
+   "source.c86 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_87": {
+  "coloured": true,
+  "columns": [
+   "source.c87 grand.mcs kw.g",
+   "source.c87 grand.mcs outer.mcs kw.f",
+   "source.c87 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c87 grand.mcs outer.mcs trigger",
+   "source.c87 grand.mcs outer.mcs parent.mcs",
+   "source.c87 grand.mcs outer.mcs parent.mcs",
+   "source.c87 grand.mcs outer.mcs parent.mcs",
+   "source.c87 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_88": {
+  "coloured": true,
+  "columns": [
+   "source.c88 grand.mcs kw.g",
+   "source.c88 grand.mcs outer.mcs kw.f",
+   "source.c88 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c88 grand.mcs outer.mcs trigger",
+   "source.c88 grand.mcs outer.mcs parent.mcs",
+   "source.c88 grand.mcs outer.mcs parent.mcs",
+   "source.c88 grand.mcs outer.mcs parent.mcs",
+   "source.c88 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_89": {
+  "coloured": true,
+  "columns": [
+   "source.c89 grand.mcs kw.g",
+   "source.c89 grand.mcs outer.mcs kw.f",
+   "source.c89 grand.mcs outer.mcs parent.mcs cur.ms lparen",
+   "source.c89 grand.mcs outer.mcs parent.mcs trigger",
+   "source.c89 grand.mcs outer.mcs parent.mcs",
+   "source.c89 grand.mcs outer.mcs parent.mcs",
+   "source.c89 grand.mcs outer.mcs parent.mcs",
+   "source.c89 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_9": {
+  "coloured": true,
+  "columns": [
+   "source.c9 grand.mcs kw.g",
+   "source.c9 grand.mcs outer.mcs kw.f",
+   "source.c9 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c9 body.ms trigger",
+   "source.c9 grand.mcs outer.mcs body.ms word",
+   "source.c9 grand.mcs outer.mcs body.ms word",
+   "source.c9 grand.mcs outer.mcs body.ms word",
+   "source.c9 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_90": {
+  "coloured": true,
+  "columns": [
+   "source.c90 grand.mcs kw.g",
+   "source.c90 grand.mcs outer.mcs kw.f",
+   "source.c90 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c90 grand.mcs outer.mcs trigger",
+   "source.c90 grand.mcs outer.mcs body.ms word",
+   "source.c90 grand.mcs outer.mcs body.ms word",
+   "source.c90 grand.mcs outer.mcs body.ms word",
+   "source.c90 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_91": {
+  "coloured": true,
+  "columns": [
+   "source.c91 grand.mcs kw.g",
+   "source.c91 grand.mcs outer.mcs kw.f",
+   "source.c91 grand.mcs outer.mcs parent.mcs lparen",
+   "source.c91 grand.mcs outer.mcs trigger",
+   "source.c91 grand.mcs outer.mcs parent.mcs",
+   "source.c91 grand.mcs outer.mcs parent.mcs",
+   "source.c91 grand.mcs outer.mcs parent.mcs",
+   "source.c91 grand.mcs outer.mcs parent.mcs"
+  ],
+  "line": "GF(:foo",
+  "loaded": true
+ },
+ "clear_targets_92": {
+  "coloured": false,
+  "columns": [],
+  "line": "GF(:foo",
+  "loaded": false
+ },
+ "clear_targets_93": {
+  "coloured": false,
+  "columns": [],
+  "line": "GF(:foo",
+  "loaded": false
+ },
  "fail_bare_known": {
   "coloured": false,
   "loaded": true

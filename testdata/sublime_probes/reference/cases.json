@@ -1345,5 +1345,795 @@
   ],
   "text": "asbrcqd\n",
   "row": 0
+ },
+ {
+  "key": "clear_targets_1",
+  "rule": "version 2 set: [body, helper]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear1",
+  "files": [
+   "clear_targets_1"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_2",
+  "rule": "version 2 set: body; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear2",
+  "files": [
+   "clear_targets_2"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_3",
+  "rule": "version 2 set: [body, helper]; body clears 2 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear3",
+  "files": [
+   "clear_targets_3"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_4",
+  "rule": "version 2 set: [helper, body]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear4",
+  "files": [
+   "clear_targets_4"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_5",
+  "rule": "version 2 push: [body, helper]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear5",
+  "files": [
+   "clear_targets_5"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_6",
+  "rule": "version 2 set: [body, helper]; body clears 1 with meta_scope: body.ms; the firing context has meta_content_scope: cur.mcs; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear6",
+  "files": [
+   "clear_targets_6"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_7",
+  "rule": "version 2 set: [body, helper]; body clears 1 with meta_scope: body.ms, meta_content_scope: body.mcs; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear7",
+  "files": [
+   "clear_targets_7"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_8",
+  "rule": "version 1 set: [body, helper]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear8",
+  "files": [
+   "clear_targets_8"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_9",
+  "rule": "version 2 set: [body, helper, helper]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear9",
+  "files": [
+   "clear_targets_9"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_10",
+  "rule": "version 2 set: [body, helper]; body clears 1 with meta_scope: body.ms; the firing context has meta_scope: cur.ms; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear10",
+  "files": [
+   "clear_targets_10"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_11",
+  "rule": "version 2 set: [body, helper, helper, helper]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear11",
+  "files": [
+   "clear_targets_11"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_12",
+  "rule": "version 2 set: [body, helper]; body clears true with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear12",
+  "files": [
+   "clear_targets_12"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_13",
+  "rule": "version 2 set: body; body clears 3 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear13",
+  "files": [
+   "clear_targets_13"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_14",
+  "rule": "version 2 set: body; body clears 4 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear14",
+  "files": [
+   "clear_targets_14"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_15",
+  "rule": "version 2 set: [body, helper]; body clears 3 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear15",
+  "files": [
+   "clear_targets_15"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_16",
+  "rule": "version 2 set: [body, helper]; body clears 0 with meta_scope: body.ms; the firing context has meta_scope: cur.ms; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear16",
+  "files": [
+   "clear_targets_16"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_17",
+  "rule": "version 2 set: body; body clears 0 with meta_scope: body.ms; the firing context has meta_scope: cur.ms; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear17",
+  "files": [
+   "clear_targets_17"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_18",
+  "rule": "version 2 set: body; body clears 1 with meta_scope: body.ms; the firing context has meta_scope: cur.ms; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear18",
+  "files": [
+   "clear_targets_18"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_19",
+  "rule": "version 2 set: [body, helper, helper]; body clears 1 with meta_scope: body.ms; the firing context has meta_scope: cur.ms; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear19",
+  "files": [
+   "clear_targets_19"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_20",
+  "rule": "version 2 set: [body, helper]; body clears 1 with meta_content_scope: body.mcs; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear20",
+  "files": [
+   "clear_targets_20"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_21",
+  "rule": "version 2 set: [body, helper, helper]; body clears 1 with meta_content_scope: body.mcs; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear21",
+  "files": [
+   "clear_targets_21"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_22",
+  "rule": "version 2 push: [body, helper]; body clears 1 with meta_content_scope: body.mcs; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear22",
+  "files": [
+   "clear_targets_22"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_23",
+  "rule": "version 2 set: [body, midms, helper]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear23",
+  "files": [
+   "clear_targets_23"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_24",
+  "rule": "version 2 set: [body, midclr]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear24",
+  "files": [
+   "clear_targets_24"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_25",
+  "rule": "version 2 set: [body, midmcs, helper]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear25",
+  "files": [
+   "clear_targets_25"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_26",
+  "rule": "version 2 set: [body, helper, midclr]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear26",
+  "files": [
+   "clear_targets_26"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_27",
+  "rule": "version 2 set: [body, midboth]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear27",
+  "files": [
+   "clear_targets_27"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_28",
+  "rule": "version 2 set: [body, helper, midboth]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear28",
+  "files": [
+   "clear_targets_28"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_29",
+  "rule": "version 2 set: [body, midms]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear29",
+  "files": [
+   "clear_targets_29"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_30",
+  "rule": "version 2 push: [body, helper]; body clears 1 with meta_scope: body.ms; the firing context has meta_content_scope: cur.mcs; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear30",
+  "files": [
+   "clear_targets_30"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_31",
+  "rule": "version 2 push: [body, helper]; body clears 1 with meta_scope: body.ms; the firing context has meta_scope: cur.ms; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear31",
+  "files": [
+   "clear_targets_31"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_32",
+  "rule": "version 2 push: [body, helper]; body clears 1 with meta_scope: body.ms; the firing context has meta_scope: cur.ms, meta_content_scope: cur.mcs; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear32",
+  "files": [
+   "clear_targets_32"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_33",
+  "rule": "version 2 set: [body, helper]; body clears 1 with meta_scope: body.ms; the firing context has meta_scope: cur.ms, meta_content_scope: cur.mcs; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear33",
+  "files": [
+   "clear_targets_33"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_34",
+  "rule": "version 2 push: [body, helper, helper]; body clears 1 with meta_scope: body.ms; the firing context has meta_content_scope: cur.mcs; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear34",
+  "files": [
+   "clear_targets_34"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_35",
+  "rule": "version 2 push: [body, helper, helper]; body clears 1 with meta_scope: body.ms; the firing context has meta_scope: cur.ms, meta_content_scope: cur.mcs; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear35",
+  "files": [
+   "clear_targets_35"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_40",
+  "rule": "version 2 push: [body, midclr]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear40",
+  "files": [
+   "clear_targets_40"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_41",
+  "rule": "version 2 push: [body, midboth]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear41",
+  "files": [
+   "clear_targets_41"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_42",
+  "rule": "version 2 set: [midclr, body]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear42",
+  "files": [
+   "clear_targets_42"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_43",
+  "rule": "version 2 set: [midboth, body]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear43",
+  "files": [
+   "clear_targets_43"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_44",
+  "rule": "version 2 set: [body, midclr, helper]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear44",
+  "files": [
+   "clear_targets_44"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_45",
+  "rule": "version 2 set: [body, midclr]; body clears 1 with meta_content_scope: body.mcs; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear45",
+  "files": [
+   "clear_targets_45"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_46",
+  "rule": "version 2 set: [body, midboth]; body clears 1 with meta_scope: body.ms; the firing context has meta_content_scope: cur.mcs; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear46",
+  "files": [
+   "clear_targets_46"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_47",
+  "rule": "version 2 set: [body, midboth]; body clears 1 with meta_scope: body.ms; the firing context has meta_scope: cur.ms; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear47",
+  "files": [
+   "clear_targets_47"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_48",
+  "rule": "version 2 push: [body, helper, midboth]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear48",
+  "files": [
+   "clear_targets_48"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_49",
+  "rule": "version 2 set: [midboth, midboth]; body clears 1 with nothing; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear49",
+  "files": [
+   "clear_targets_49"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_60",
+  "rule": "version 2 set: body, pop: 2; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear60",
+  "files": [
+   "clear_targets_60"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_61",
+  "rule": "version 2 set: [body, helper], pop: 2; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear61",
+  "files": [
+   "clear_targets_61"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_62",
+  "rule": "version 2 set: [body, helper, helper], pop: 2; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear62",
+  "files": [
+   "clear_targets_62"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_63",
+  "rule": "version 2 push: [body, helper], pop: 2; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear63",
+  "files": [
+   "clear_targets_63"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_64",
+  "rule": "version 2 push: [body, helper], pop: 1; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear64",
+  "files": [
+   "clear_targets_64"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_65",
+  "rule": "version 2 set: [body, helper], pop: 2; body clears 1 with meta_content_scope: body.mcs; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear65",
+  "files": [
+   "clear_targets_65"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_66",
+  "rule": "version 2 set: [body, helper], pop: 3; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear66",
+  "files": [
+   "clear_targets_66"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_67",
+  "rule": "version 2 push: body, pop: 2; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear67",
+  "files": [
+   "clear_targets_67"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_68",
+  "rule": "version 2 set: [body, helper], pop: 2; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_scope: parent.ms",
+  "syntax": "Clear68",
+  "files": [
+   "clear_targets_68"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_69",
+  "rule": "version 2 set: [body, helper], pop: 2; body clears 2 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear69",
+  "files": [
+   "clear_targets_69"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_70",
+  "rule": "version 2 push: [body, helper, helper], pop: 2; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear70",
+  "files": [
+   "clear_targets_70"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_71",
+  "rule": "version 2 set: [body, helper], pop: 2; body clears 1 with meta_scope: body.ms; the firing context has meta_scope: cur.ms; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear71",
+  "files": [
+   "clear_targets_71"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_72",
+  "rule": "version 2 set: [body, helper], pop: 2; body clears 1 with meta_scope: body.ms; the firing context has meta_content_scope: cur.mcs; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear72",
+  "files": [
+   "clear_targets_72"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_73",
+  "rule": "version 2 push: [body, helper], pop: 2; body clears 1 with meta_scope: body.ms; the firing context has meta_content_scope: cur.mcs; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear73",
+  "files": [
+   "clear_targets_73"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_74",
+  "rule": "version 2 set: [body, midclr], pop: 2; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear74",
+  "files": [
+   "clear_targets_74"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_75",
+  "rule": "version 2 push: [body, helper], pop: 2; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_scope: parent.ms",
+  "syntax": "Clear75",
+  "files": [
+   "clear_targets_75"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_76",
+  "rule": "version 2 set: body, pop: 1; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear76",
+  "files": [
+   "clear_targets_76"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_77",
+  "rule": "version 2 push: midms, pop: 2; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear77",
+  "files": [
+   "clear_targets_77"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_78",
+  "rule": "version 2 push: midms, pop: 2; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_scope: parent.ms",
+  "syntax": "Clear78",
+  "files": [
+   "clear_targets_78"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_79",
+  "rule": "version 2 set: midms, pop: 2; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear79",
+  "files": [
+   "clear_targets_79"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_80",
+  "rule": "version 2 push: midms, pop: 1; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear80",
+  "files": [
+   "clear_targets_80"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_81",
+  "rule": "version 2 push: midms, pop: 3; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear81",
+  "files": [
+   "clear_targets_81"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_82",
+  "rule": "version 2 push: midms, pop: 2; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_scope: parent.ms, meta_content_scope: parent.mcs",
+  "syntax": "Clear82",
+  "files": [
+   "clear_targets_82"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_83",
+  "rule": "version 2 push: midms, pop: 2; body clears 1 with meta_scope: body.ms; the firing context has meta_scope: cur.ms, meta_content_scope: cur.mcs; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear83",
+  "files": [
+   "clear_targets_83"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_84",
+  "rule": "version 2 set: [midmcs, midclr]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear84",
+  "files": [
+   "clear_targets_84"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_85",
+  "rule": "version 2 set: [helper, midclr]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear85",
+  "files": [
+   "clear_targets_85"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_86",
+  "rule": "version 2 set: [midms, midclr]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear86",
+  "files": [
+   "clear_targets_86"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_87",
+  "rule": "version 2 set: [midmcs, helper, midclr]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear87",
+  "files": [
+   "clear_targets_87"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_88",
+  "rule": "version 2 push: [midmcs, midclr]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear88",
+  "files": [
+   "clear_targets_88"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_89",
+  "rule": "version 2 set: [midmcs, midclr]; body clears 1 with meta_scope: body.ms; the firing context has meta_scope: cur.ms; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear89",
+  "files": [
+   "clear_targets_89"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_90",
+  "rule": "version 2 set: [body, midclr]; body clears 1 with meta_content_scope: body.mcs, meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear90",
+  "files": [
+   "clear_targets_90"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_91",
+  "rule": "version 2 set: [midclr]; body clears 1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear91",
+  "files": [
+   "clear_targets_91"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_92",
+  "rule": "version 2 set: body; body clears false with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear92",
+  "files": [
+   "clear_targets_92"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
+ },
+ {
+  "key": "clear_targets_93",
+  "rule": "version 2 set: body; body clears -1 with meta_scope: body.ms; the firing context has nothing; parent has meta_content_scope: parent.mcs",
+  "syntax": "Clear93",
+  "files": [
+   "clear_targets_93"
+  ],
+  "text": "GF(:foo\n",
+  "row": 0
  }
 ]

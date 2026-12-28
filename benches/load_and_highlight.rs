@@ -9,7 +9,7 @@ fn run(b: &mut criterion::Bencher, file: &str) {
     let path = utils::get_test_file_path(file);
 
     b.iter(|| {
-        let ss = syntect::parsing::SyntaxSet::load_defaults_nonewlines();
+        let ss = syntect::parsing::SyntaxSet::load_defaults_newlines();
         let ts = syntect::highlighting::ThemeSet::load_defaults();
 
         let syntax = ss.find_syntax_for_file(path).unwrap().unwrap();

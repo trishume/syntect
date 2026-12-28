@@ -26,6 +26,7 @@ use flate2::Compression;
 use serde::de::DeserializeOwned;
 #[cfg(feature = "dump-create")]
 use serde::ser::Serialize;
+#[cfg(feature = "dump-create")]
 use std::fs::File;
 #[cfg(feature = "dump-load")]
 use std::io::BufRead;
@@ -48,6 +49,10 @@ pub enum DumpError {
 /// Dumps an object to the given writer in a compressed binary format
 ///
 /// The writer is encoded with the `serde-wincode` crate and compressed with `flate2`.
+///
+/// # Errors
+///
+/// `DumpError::Serialize` if `to_dump` cannot be encoded, and `DumpError::Io` if writing to `output` fails.
 #[cfg(feature = "dump-create")]
 pub fn dump_to_writer<T: Serialize, W: Write>(to_dump: &T, output: W) -> Result<(), DumpError> {
     serialize_to_writer_impl(to_dump, output, true)
@@ -63,12 +68,65 @@ pub fn dump_binary<T: Serialize>(o: &T) -> Vec<u8> {
     v
 }
 
+/// The bytes [`dump_binary`] compresses, before it does.
+#[cfg(feature = "dump-create")]
+pub(crate) fn plain_binary<T: Serialize>(o: &T) -> Vec<u8> {
+    let mut v = Vec::new();
+    serialize_to_writer_impl(o, &mut v, false).expect("writing to a Vec cannot fail");
+    v
+}
+
+/// A syntax's packed contexts compressed, behind their length, so that
+/// [`decompress`] makes a buffer of exactly that size and never grows one.
+#[cfg(feature = "dump-create")]
+pub(crate) fn compress(plain: &[u8]) -> Vec<u8> {
+    let len = u32::try_from(plain.len()).expect("packed contexts are under 4 GiB");
+    let mut compressed = len.to_le_bytes().to_vec();
+    compress_to(plain, &mut compressed).expect("writing to a Vec cannot fail");
+    compressed
+}
+
+#[cfg(feature = "dump-create")]
+fn compress_to<W: Write>(plain: &[u8], output: W) -> Result<(), DumpError> {
+    // Not `best`, which took a third of the time a set takes to build, to make
+    // its dump a fortieth smaller.
+    let mut encoder = ZlibEncoder::new(output, Compression::default());
+    encoder.write_all(plain)?;
+    encoder.flush()?;
+    // `finish` writes the trailer with `write`, not `flush`. A
+    // `BufWriter` would otherwise drop that buffer and ignore an error.
+    let mut output = encoder.finish()?;
+    output.flush()?;
+    Ok(())
+}
+
+/// What [`compress`] made, decompressed.
+#[cfg(feature = "dump-load")]
+pub(crate) fn decompress(data: &[u8]) -> Result<Vec<u8>, DumpError> {
+    let damaged = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, why);
+    let (len, stream) = data
+        .split_first_chunk::<4>()
+        .ok_or_else(|| damaged("no length"))?;
+    let len = u32::from_le_bytes(*len) as usize;
+    // Deflate expands at most 1032 to 1, so a damaged length cannot reserve more.
+    let mut plain = Vec::with_capacity(len.min(stream.len().saturating_mul(1032)));
+    std::io::Read::read_to_end(&mut ZlibDecoder::new(stream), &mut plain)?;
+    if plain.len() != len {
+        return Err(damaged("not the length it was packed with").into());
+    }
+    Ok(plain)
+}
+
 /// Dumps an encodable object to a file at a given path, in the same format as [`dump_to_writer`]
 ///
 /// If a file already exists at that path it will be overwritten. The files created are encoded with
 /// the `serde-wincode` crate and then compressed with the `flate2` crate.
 ///
 /// [`dump_to_writer`]: fn.dump_to_writer.html
+///
+/// # Errors
+///
+/// `DumpError::Io` if the file cannot be created or written, and `DumpError::Serialize` if `o` cannot be encoded.
 #[cfg(feature = "dump-create")]
 pub fn dump_to_file<T: Serialize, P: AsRef<Path>>(o: &T, path: P) -> Result<(), DumpError> {
     let out = BufWriter::new(File::create(path)?);
@@ -76,6 +134,10 @@ pub fn dump_to_file<T: Serialize, P: AsRef<Path>>(o: &T, path: P) -> Result<(), 
 }
 
 /// A helper function for decoding and decompressing data from a reader
+///
+/// # Errors
+///
+/// `DumpError::Io` if reading fails, and `DumpError::Serialize` if the data is not a compressed dump of a `T`, such as one written by another version of syntect.
 #[cfg(feature = "dump-load")]
 pub fn from_reader<T: DeserializeOwned, R: BufRead>(input: R) -> Result<T, DumpError> {
     deserialize_from_reader_impl(input, true)
@@ -90,6 +152,10 @@ pub fn from_binary<T: DeserializeOwned>(v: &[u8]) -> T {
 }
 
 /// Returns a fully loaded object from a binary dump file.
+///
+/// # Errors
+///
+/// `DumpError::Io` if the file cannot be opened or read, and `DumpError::Serialize` if it is not a compressed dump of a `T`, such as one written by another version of syntect.
 #[cfg(feature = "dump-load")]
 pub fn from_dump_file<T: DeserializeOwned, P: AsRef<Path>>(path: P) -> Result<T, DumpError> {
     let contents = std::fs::read(path)?;
@@ -100,6 +166,10 @@ pub fn from_dump_file<T: DeserializeOwned, P: AsRef<Path>>(path: P) -> Result<T,
 /// itself shall not be compressed, because the data for its lazy-loaded
 /// syntaxes are already compressed. Compressing another time just results in
 /// bad performance.
+///
+/// # Errors
+///
+/// `DumpError::Io` if the file cannot be created or written, and `DumpError::Serialize` if `o` cannot be encoded.
 #[cfg(feature = "dump-create")]
 pub fn dump_to_uncompressed_file<T: Serialize, P: AsRef<Path>>(
     o: &T,
@@ -110,11 +180,12 @@ pub fn dump_to_uncompressed_file<T: Serialize, P: AsRef<Path>>(
 }
 
 /// The same as [`dump_to_uncompressed_file`], to a writer
-/// rather than to a path.
+/// rather than to a path: for a dump that goes somewhere other than the start
+/// of a file of its own, such as after a header the caller writes first.
 ///
-/// A caller that caches a merged syntax set with a fingerprint in front of the
-/// dump, so that the two cannot be found disagreeing, needs somewhere to write
-/// it that is not the start of a file.
+/// # Errors
+///
+/// `DumpError::Serialize` if `to_dump` cannot be encoded, and `DumpError::Io` if writing to `output` fails.
 #[cfg(feature = "dump-create")]
 pub fn dump_uncompressed_to_writer<T: Serialize, W: Write>(
     to_dump: &T,
@@ -125,6 +196,10 @@ pub fn dump_uncompressed_to_writer<T: Serialize, W: Write>(
 
 /// To be used when deserializing a [`SyntaxSet`] that was previously written to
 /// file using [dump_to_uncompressed_file].
+///
+/// # Errors
+///
+/// `DumpError::Io` if the file cannot be opened or read, and `DumpError::Serialize` if it is not an uncompressed dump of a `T`, such as one written by another version of syntect.
 #[cfg(feature = "dump-load")]
 pub fn from_uncompressed_dump_file<T: DeserializeOwned, P: AsRef<Path>>(
     path: P,
@@ -136,8 +211,20 @@ pub fn from_uncompressed_dump_file<T: DeserializeOwned, P: AsRef<Path>>(
 /// To be used when deserializing a [`SyntaxSet`] from raw data, for example
 /// data that has been embedded in your own binary with the [`include_bytes!`]
 /// macro.
+///
+/// # Errors
+///
+/// `DumpError::Serialize` if `v` is not an uncompressed dump of a `T`, such as one written by another version of syntect.
 #[cfg(feature = "dump-load")]
 pub fn from_uncompressed_data<T: DeserializeOwned>(v: &[u8]) -> Result<T, DumpError> {
+    from_uncompressed_borrowed(v)
+}
+
+/// [`from_uncompressed_data`] for a `T` that may borrow from `v`.
+#[cfg(feature = "dump-load")]
+pub(crate) fn from_uncompressed_borrowed<'a, T: serde::Deserialize<'a>>(
+    v: &'a [u8],
+) -> Result<T, DumpError> {
     // From the slice, which reads a byte buffer in one copy (#719).
     T::deserialize(serde_wincode::Deserializer::<_>::new(v))
         .map_err(|e| DumpError::Serialize(Box::new(e)))
@@ -147,30 +234,21 @@ pub fn from_uncompressed_data<T: DeserializeOwned>(v: &[u8]) -> Result<T, DumpEr
 #[cfg(feature = "dump-create")]
 fn serialize_to_writer_impl<T: Serialize, W: Write>(
     to_dump: &T,
-    output: W,
+    mut output: W,
     use_compression: bool,
 ) -> Result<(), DumpError> {
     // `serde-wincode` writes what `bincode` 1.3 wrote, which is not
     // maintained (RUSTSEC-2025-0141, #694); dumps already on disk still load.
-    fn write<T: Serialize, W: Write>(to_dump: &T, mut output: W) -> Result<(), DumpError> {
-        let mut buf = Vec::new();
-        to_dump
-            .serialize(serde_wincode::Serializer::<_>::new(&mut buf))
-            .map_err(|e| DumpError::Serialize(Box::new(e)))?;
+    let mut buf = Vec::new();
+    to_dump
+        .serialize(serde_wincode::Serializer::<_>::new(&mut buf))
+        .map_err(|e| DumpError::Serialize(Box::new(e)))?;
+    if use_compression {
+        compress_to(&buf, output)
+    } else {
         output.write_all(&buf)?;
         output.flush()?;
         Ok(())
-    }
-    if use_compression {
-        let mut encoder = ZlibEncoder::new(output, Compression::best());
-        write(to_dump, &mut encoder)?;
-        // `finish` writes the trailer with `write`, not `flush`. A
-        // `BufWriter` would otherwise drop that buffer and ignore an error.
-        let mut output = encoder.finish()?;
-        output.flush()?;
-        Ok(())
-    } else {
-        write(to_dump, output)
     }
 }
 
@@ -193,14 +271,10 @@ fn deserialize_from_reader_impl<T: DeserializeOwned, R: BufRead>(
 #[cfg(feature = "default-syntaxes")]
 impl SyntaxSet {
     /// Instantiates a new syntax set from a binary dump of Sublime Text's default open source
-    /// syntax definitions.
+    /// syntax definitions, included in this library's binary for convenience.
     ///
-    /// These dumps are included in this library's binary for convenience.
-    ///
-    /// This method loads the version for parsing line strings with no `\n` characters at the end.
-    /// If you're able to efficiently include newlines at the end of strings, use
-    /// [`load_defaults_newlines`] since it works better. See [`SyntaxSetBuilder::add_from_folder`]
-    /// for more info on this issue.
+    /// The definitions match lines that end in their newline, as Sublime Text's do: give each
+    /// line with its `\n`, for example through [`LinesWithEndings`](crate::util::LinesWithEndings).
     ///
     /// This is the recommended way of creating a syntax set for non-advanced use cases. It is also
     /// significantly faster than loading the YAML files.
@@ -208,44 +282,23 @@ impl SyntaxSet {
     /// Note that you can load additional syntaxes after doing this. If you want you can even use
     /// the fact that SyntaxDefinitions are serializable with the serde-wincode crate to cache dumps of
     /// additional syntaxes yourself.
-    ///
-    /// [`load_defaults_newlines`]: #method.load_defaults_nonewlines
-    /// [`SyntaxSetBuilder::add_from_folder`]: struct.SyntaxSetBuilder.html#method.add_from_folder
-    pub fn load_defaults_nonewlines() -> SyntaxSet {
-        #[cfg(feature = "metadata")]
-        {
-            let mut ps: SyntaxSet =
-                from_uncompressed_data(include_bytes!("../assets/default_nonewlines.packdump"))
-                    .unwrap();
-            let metadata = from_binary(include_bytes!("../assets/default_metadata.packdump"));
-            ps.metadata = metadata;
-            ps
-        }
-        #[cfg(not(feature = "metadata"))]
-        {
-            from_uncompressed_data(include_bytes!("../assets/default_nonewlines.packdump")).unwrap()
-        }
-    }
-
-    /// Same as [`load_defaults_nonewlines`] but for parsing line strings with newlines at the end.
-    ///
-    /// These are separate methods because thanks to linker garbage collection, only the serialized
-    /// dumps for the method(s) you call will be included in the binary (each is ~200kb for now).
-    ///
-    /// [`load_defaults_nonewlines`]: #method.load_defaults_nonewlines
     pub fn load_defaults_newlines() -> SyntaxSet {
         #[cfg(feature = "metadata")]
         {
-            let mut ps: SyntaxSet =
-                from_uncompressed_data(include_bytes!("../assets/default_newlines.packdump"))
-                    .unwrap();
+            let mut ps: SyntaxSet = SyntaxSet::from_uncompressed_static(include_bytes!(
+                "../assets/default_newlines.packdump"
+            ))
+            .unwrap();
             let metadata = from_binary(include_bytes!("../assets/default_metadata.packdump"));
             ps.metadata = metadata;
             ps
         }
         #[cfg(not(feature = "metadata"))]
         {
-            from_uncompressed_data(include_bytes!("../assets/default_newlines.packdump")).unwrap()
+            SyntaxSet::from_uncompressed_static(include_bytes!(
+                "../assets/default_newlines.packdump"
+            ))
+            .unwrap()
         }
     }
 }
@@ -274,6 +327,7 @@ mod tests {
     #[test]
     fn can_dump_and_load() {
         use super::*;
+        use crate::parsing::SyntaxSet;
         use crate::utils::testdata;
 
         let ss = &*testdata::PACKAGES_SYN_SET;
@@ -295,9 +349,7 @@ mod tests {
         let bin1 = dump_binary(&ss1);
 
         let mut builder2 = SyntaxSetBuilder::new();
-        builder2
-            .add_from_folder("testdata/Packages", false)
-            .unwrap();
+        builder2.add_from_folder("testdata/Packages").unwrap();
         let ss2 = builder2.build();
         let bin2 = dump_binary(&ss2);
         // This is redundant, but assert_eq! can be really slow on a large
@@ -338,7 +390,7 @@ mod tests {
             fn flush(&mut self) -> io::Result<()> {
                 self.flushes = self.flushes.saturating_add(1);
                 if self.flushes > 1 {
-                    Err(io::Error::new(io::ErrorKind::Other, "flush failed"))
+                    Err(io::Error::other("flush failed"))
                 } else {
                     Ok(())
                 }

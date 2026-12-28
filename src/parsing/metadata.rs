@@ -2,7 +2,9 @@
 //! rules, comment markers, and other syntax-specific things.
 
 use std::collections::BTreeMap;
+#[cfg(feature = "yaml-load")]
 use std::fs::File;
+#[cfg(feature = "yaml-load")]
 use std::io::BufReader;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -13,6 +15,7 @@ use serde_derive::{Deserialize, Serialize};
 
 use super::super::highlighting::settings::*;
 use super::super::highlighting::ScopeSelectors;
+#[cfg(feature = "yaml-load")]
 use super::super::LoadingError;
 use super::regex::Regex;
 use super::scope::{MatchPower, Scope};
@@ -25,6 +28,8 @@ type Dict = serde_json::Map<String, Settings>;
 type SelectorString = String;
 
 /// A collection of all loaded metadata
+///
+/// Of two sets whose selectors match a scope equally well, the first answers.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Metadata {
     pub scoped_metadata: Vec<MetadataSet>,
@@ -91,15 +96,80 @@ pub struct MetadataItems {
     pub preserve_indent: Option<bool>,
     /// `simple` is the only value Sublime's own packages use.
     pub indent_on_paste: Option<String>,
+    /// What opens and what closes a block that folds, whatever its indentation.
+    pub fold_scopes: Option<Vec<FoldScope>>,
     #[serde(default)]
     pub shell_variables: BTreeMap<String, String>,
     /// For convenience; this is the first value in `shell_variables`
     /// with a key beginning: `TM_COMMENT_START` that doesn't have a
     /// corresponding `TM_COMMENT_END`.
     pub line_comment: Option<String>,
+    /// The `TM_COMMENT_DISABLE_INDENT` beside `line_comment`'s marker: it goes
+    /// at the margin rather than at the line's indentation.
+    #[serde(default)]
+    pub line_comment_disables_indent: bool,
     /// The first pair of `TM_COMMENT_START` and `TM_COMMENT_END` items in
     /// `shell_variables`, if they exist.
     pub block_comment: Option<(String, String)>,
+}
+
+/// One of the `foldScopes` of a `.tmPreferences`: a block from a token the first
+/// selector matches to one the second does.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct FoldScope {
+    pub begin: String,
+    pub end: String,
+    /// Whether the line breaks before the end stay on screen.
+    #[serde(default)]
+    pub exclude_trailing_newlines: bool,
+}
+
+impl MetadataItems {
+    /// These, and what `under` says where they say nothing.
+    fn over(self, under: MetadataItems) -> MetadataItems {
+        let mut shell_variables = under.shell_variables;
+        shell_variables.extend(self.shell_variables);
+        let mut items = MetadataItems {
+            increase_indent_pattern: self
+                .increase_indent_pattern
+                .or(under.increase_indent_pattern),
+            decrease_indent_pattern: self
+                .decrease_indent_pattern
+                .or(under.decrease_indent_pattern),
+            bracket_indent_next_line_pattern: self
+                .bracket_indent_next_line_pattern
+                .or(under.bracket_indent_next_line_pattern),
+            disable_indent_next_line_pattern: self
+                .disable_indent_next_line_pattern
+                .or(under.disable_indent_next_line_pattern),
+            unindented_line_pattern: self
+                .unindented_line_pattern
+                .or(under.unindented_line_pattern),
+            indent_parens: self.indent_parens.or(under.indent_parens),
+            indent_square_brackets: self.indent_square_brackets.or(under.indent_square_brackets),
+            preserve_indent: self.preserve_indent.or(under.preserve_indent),
+            indent_on_paste: self.indent_on_paste.or(under.indent_on_paste),
+            fold_scopes: self.fold_scopes.or(under.fold_scopes),
+            shell_variables: BTreeMap::new(),
+            line_comment: None,
+            line_comment_disables_indent: false,
+            block_comment: None,
+        };
+        items.read_comments(|key| shell_variables.get(key).map(|value| Some(value.as_str())));
+        items.shell_variables = shell_variables;
+        items
+    }
+
+    /// Fills in the comments the shell variables declare. `var` is as for `comments`.
+    fn read_comments<'a>(&mut self, var: impl Fn(&str) -> Option<Option<&'a str>>) {
+        let line = comments(&var).find(|comment| comment.end.is_none());
+        self.line_comment_disables_indent = line.as_ref().is_some_and(|c| c.disable_indent);
+        self.line_comment = line.map(|c| c.start.to_string());
+        self.block_comment =
+            comments(&var).find_map(|c| Some((c.start.to_string(), c.end?.to_string())));
+    }
 }
 
 /// A type that can be deserialized from a `.tmPreferences` file.
@@ -129,6 +199,7 @@ const KEYS_WE_USE: &[&str] = &[
     "indentSquareBrackets",
     "preserveIndent",
     "indentOnPaste",
+    "foldScopes",
     "shellVariables",
 ];
 
@@ -140,6 +211,7 @@ impl LoadMetadata {
     ///
     /// [`Metadata`]: struct.Metadata.html
     /// [`RawMetadataEntry`]: struct.RawMetadataEntry.html
+    #[cfg(feature = "yaml-load")]
     pub fn add_raw(&mut self, raw: RawMetadataEntry) {
         self.loaded.push(raw);
     }
@@ -147,19 +219,27 @@ impl LoadMetadata {
     /// Generates a [`MetadataSet`] from a single file
     ///
     /// [`MetadataSet`]: struct.MetadataSet.html
-    #[cfg(test)]
+    #[cfg(all(test, feature = "yaml-load"))]
     pub(crate) fn quick_load(path: &str) -> Result<MetadataSet, LoadingError> {
         let mut loaded = Self::default();
         let raw = RawMetadataEntry::load(path)?;
         loaded.add_raw(raw);
-        let mut metadata: Metadata = loaded.into();
+        let mut metadata = loaded.into_metadata(&mut Vec::new());
         Ok(metadata.scoped_metadata.pop().unwrap())
     }
 }
 
-impl From<LoadMetadata> for Metadata {
-    fn from(src: LoadMetadata) -> Metadata {
-        let LoadMetadata { mut loaded } = src;
+impl LoadMetadata {
+    /// The metadata of every file added, with what could not be read said in
+    /// `warnings`.
+    pub(crate) fn into_metadata(self, warnings: &mut Vec<String>) -> Metadata {
+        let LoadMetadata { mut loaded } = self;
+        // Most `.tmPreferences` are symbol lists, which are not read.
+        loaded.retain(|raw| {
+            KEYS_WE_USE
+                .iter()
+                .any(|key| raw.settings.contains_key(*key))
+        });
         loaded.sort_unstable_by(|a, b| a.path.cmp(&b.path));
 
         let mut scoped_metadata: BTreeMap<SelectorString, Dict> = BTreeMap::new();
@@ -185,7 +265,7 @@ impl From<LoadMetadata> for Metadata {
                 }
 
                 if key.as_str() == "shellVariables" {
-                    append_vars(scoped_settings, value, &scope);
+                    append_vars(scoped_settings, value, &scope, warnings);
                 } else {
                     scoped_settings.insert(key, value);
                 }
@@ -194,13 +274,13 @@ impl From<LoadMetadata> for Metadata {
 
         let scoped_metadata = scoped_metadata
             .into_iter()
-            .flat_map(|r| MetadataSet::from_raw(r).map_err(|e| eprintln!("{}", e)))
+            .filter_map(|r| MetadataSet::from_raw(r).map_err(|e| warnings.push(e)).ok())
             .collect();
         Metadata { scoped_metadata }
     }
 }
 
-fn append_vars(obj: &mut Dict, vars: Settings, scope: &str) {
+fn append_vars(obj: &mut Dict, vars: Settings, scope: &str, warnings: &mut Vec<String>) {
     #[derive(Deserialize)]
     struct KeyPair {
         name: String,
@@ -220,7 +300,7 @@ fn append_vars(obj: &mut Dict, vars: Settings, scope: &str) {
                 shell_vars.insert(name, value);
             }
         }
-        Err(e) => eprintln!("malformed shell variables for scope {}, {:}", scope, e),
+        Err(e) => warnings.push(format!("malformed shell variables for scope {scope}, {e}")),
     }
 }
 
@@ -241,38 +321,78 @@ impl Metadata {
             })
             .collect::<Vec<_>>();
 
-        metadata_matches.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        metadata_matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
         ScopedMetadata {
             items: metadata_matches,
         }
     }
 
-    pub(crate) fn merged_with_raw(self, raw: LoadMetadata) -> Metadata {
-        let Metadata {
-            mut scoped_metadata,
-        } = self;
-        let mut final_items: BTreeMap<String, MetadataSet> = scoped_metadata
-            .drain(..)
-            .map(|ms| (ms.selector_string.clone(), ms))
-            .collect();
-        let Metadata { scoped_metadata } = raw.into();
-        for item in scoped_metadata {
-            final_items.insert(item.selector_string.clone(), item);
+    /// These with `raw` over them, setting by setting where both speak of one
+    /// scope, as files loaded together merge, and set by set where both match one
+    /// equally: what `raw` holds goes first.
+    pub(crate) fn merged_with_raw(self, raw: LoadMetadata, warnings: &mut Vec<String>) -> Metadata {
+        let mut under = self.scoped_metadata;
+        let mut scoped_metadata = raw.into_metadata(warnings).scoped_metadata;
+        for item in &mut scoped_metadata {
+            let is_same = |held: &MetadataSet| held.selector_string == item.selector_string;
+            if let Some(at) = under.iter().position(is_same) {
+                item.items = item.items.clone().over(under.remove(at).items);
+            }
         }
-
-        let scoped_metadata: Vec<MetadataSet> = final_items.into_values().collect();
-
+        scoped_metadata.append(&mut under);
         Metadata { scoped_metadata }
     }
 }
 
-impl MetadataSet {
-    const COMMENT_KEYS: &'static [(&'static str, &'static str)] = &[
-        ("TM_COMMENT_START", "TM_COMMENT_END"),
-        ("TM_COMMENT_START_2", "TM_COMMENT_END_2"),
-        ("TM_COMMENT_START_3", "TM_COMMENT_END_3"),
-    ];
+/// One comment the shell variables declare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Comment<'a> {
+    pub start: &'a str,
+    /// `None` for a line comment.
+    pub end: Option<&'a str>,
+    /// `TM_COMMENT_DISABLE_INDENT`: the marker goes at the margin, not at the
+    /// line's indentation.
+    pub disable_indent: bool,
+}
 
+/// The comments shell variables declare, in the order Sublime Text's
+/// `Default/comment.py` reads them: the suffixes `""` and `_1` to `_9`, each a
+/// non-empty `TM_COMMENT_START`, a block comment when a non-empty
+/// `TM_COMMENT_END` is beside it and a line comment otherwise. `var` answers
+/// `Some(None)` for a variable that is there but not a string, which is
+/// neither.
+fn comments<'a>(
+    var: impl Fn(&str) -> Option<Option<&'a str>>,
+) -> impl Iterator<Item = Comment<'a>> {
+    (0..10).filter_map(move |n| {
+        let suffix = match n {
+            0 => String::new(),
+            n => format!("_{n}"),
+        };
+        let start = var(&format!("TM_COMMENT_START{suffix}"))??;
+        if start.is_empty() {
+            return None;
+        }
+        let end = match var(&format!("TM_COMMENT_END{suffix}")) {
+            None | Some(Some("")) => None,
+            Some(Some(end)) => Some(end),
+            Some(None) => return None,
+        };
+        let disable_indent =
+            var(&format!("TM_COMMENT_DISABLE_INDENT{suffix}")) == Some(Some("yes"));
+        Some(Comment {
+            start,
+            end,
+            disable_indent,
+        })
+    })
+}
+
+impl MetadataSet {
+    /// # Errors
+    ///
+    /// A message naming the file, when its settings hold none of the keys syntect reads.
     pub fn from_raw(tuple: (SelectorString, Dict)) -> Result<MetadataSet, String> {
         let (selector_string, mut settings) = tuple;
         // we just use this for more useful debug messages
@@ -285,27 +405,35 @@ impl MetadataSet {
             return Err(format!("skipping {}", path));
         }
 
-        let line_comment = settings
-            .get("shellVariables")
-            .and_then(|v| v.as_object())
-            .and_then(MetadataSet::get_line_comment_marker);
-        let block_comment = settings
-            .get("shellVariables")
-            .and_then(|v| v.as_object())
-            .and_then(MetadataSet::get_block_comment_markers);
+        // Read before the values that are not strings go, which say that a
+        // comment is neither kind.
+        let declared = settings.get("shellVariables").cloned();
         // `shell_variables` is a string map. A number or bool is not a
         // marker; drop it here so that one value does not reject the set.
         if let Some(vars) = settings
             .get_mut("shellVariables")
             .and_then(|value| value.as_object_mut())
         {
-            vars.retain(|_, value| value.as_str().is_some());
+            // Nor is a start whose end is not one, which would read as a line comment.
+            let is_unended = |key: &str| {
+                let suffix = key.strip_prefix("TM_COMMENT_START");
+                let end = suffix.and_then(|n| declared.as_ref()?.get(format!("TM_COMMENT_END{n}")));
+                end.is_some_and(|end| end.as_str().is_none())
+            };
+            vars.retain(|key, value| value.as_str().is_some() && !is_unended(key));
+        }
+
+        // Nor does one pair that is not two selectors.
+        if let Some(scopes) = settings
+            .get_mut("foldScopes")
+            .and_then(|value| value.as_array_mut())
+        {
+            scopes.retain(|scope| FoldScope::deserialize(scope).is_ok());
         }
 
         let mut items: MetadataItems =
             serde_json::from_value(settings.into()).map_err(|e| format!("{}: {:?}", path, e))?;
-        items.line_comment = line_comment;
-        items.block_comment = block_comment;
+        items.read_comments(|key| Some(declared.as_ref()?.get(key)?.as_str()));
         for pattern in [
             items.increase_indent_pattern.as_ref(),
             items.decrease_indent_pattern.as_ref(),
@@ -332,25 +460,6 @@ impl MetadataSet {
             selector_string,
             selector,
             items,
-        })
-    }
-
-    fn get_line_comment_marker(vars: &Dict) -> Option<String> {
-        MetadataSet::COMMENT_KEYS.iter().find_map(|(begin, end)| {
-            if vars.contains_key(*end) {
-                return None;
-            }
-            vars.get(*begin)
-                .and_then(Settings::as_str)
-                .map(str::to_string)
-        })
-    }
-
-    fn get_block_comment_markers(vars: &Dict) -> Option<(String, String)> {
-        MetadataSet::COMMENT_KEYS.iter().find_map(|(begin, end)| {
-            let begin = vars.get(*begin)?.as_str()?;
-            let end = vars.get(*end)?.as_str()?;
-            Some((begin.to_string(), end.to_string()))
         })
     }
 }
@@ -488,6 +597,27 @@ impl<'a> ScopedMetadata<'a> {
         self.items[idx].1.items.line_comment.as_deref()
     }
 
+    /// Whether the line comment [`line_comment`](Self::line_comment) gives goes
+    /// at the margin rather than at the line's indentation: the
+    /// `TM_COMMENT_DISABLE_INDENT` beside that marker, not beside another.
+    pub fn line_comment_disables_indent(&self) -> bool {
+        self.items
+            .iter()
+            .find(|m| m.1.items.line_comment.is_some())
+            .is_some_and(|m| m.1.items.line_comment_disables_indent)
+    }
+
+    /// Every comment declared for this scope, in the order Sublime Text tries
+    /// them. Each shell variable is the best match's that has it, as in Sublime
+    /// Text: a scope that declares one comment keeps the others of its language.
+    pub fn comments(&self) -> impl Iterator<Item = Comment<'_>> {
+        comments(|key| {
+            let mut sets = self.items.iter().map(|(_, set)| &set.items.shell_variables);
+            sets.find_map(|vars| vars.get(key))
+                .map(|value| Some(value.as_str()))
+        })
+    }
+
     pub fn block_comment(&self) -> Option<(&str, &str)> {
         let idx = self
             .items
@@ -518,6 +648,7 @@ impl<'a> ScopedMetadata<'a> {
 }
 
 impl RawMetadataEntry {
+    #[cfg(feature = "yaml-load")]
     pub fn load<P: Into<PathBuf>>(path: P) -> Result<Self, LoadingError> {
         let path: PathBuf = path.into();
         let file = File::open(&path)?;
@@ -529,8 +660,7 @@ impl RawMetadataEntry {
         contents
             .as_object_mut()
             .and_then(|obj| obj.insert("path".into(), path.to_string_lossy().into()));
-        Ok(serde_json::from_value(contents)
-            .map_err(|e| LoadingError::ParseMetadata(Box::new(e)))?)
+        serde_json::from_value(contents).map_err(|e| LoadingError::ParseMetadata(Box::new(e)))
     }
 }
 
@@ -583,10 +713,13 @@ impl<'de> Deserialize<'de> for MetadataSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "yaml-load")]
     use crate::parsing::SyntaxSet;
+    #[cfg(feature = "yaml-load")]
     use std::path::Path;
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn load_raw() {
         let comments_file: &str = "testdata/Packages/Go/Comments.tmPreferences";
         assert!(Path::new(comments_file).exists());
@@ -608,6 +741,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn load_groups() {
         let mut loaded = LoadMetadata::default();
         let indent_file: &str = "testdata/Packages/Rust/Indentation Rules.tmPreferences";
@@ -617,7 +751,7 @@ mod tests {
         let raw = RawMetadataEntry::load(comment_file).expect("failed to load comment metadata");
         loaded.add_raw(raw);
 
-        let metadata: Metadata = loaded.into();
+        let metadata = loaded.into_metadata(&mut Vec::new());
         assert_eq!(metadata.scoped_metadata.len(), 1);
 
         let rust_meta = metadata.scoped_metadata.first().unwrap();
@@ -635,6 +769,7 @@ mod tests {
     /// read — only this one is dropped, and `unindented_line` then answers
     /// `false` for every line of every language.
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn unindented_line_pattern_is_spelled_the_way_the_files_spell_it() {
         let path = "testdata/Packages/C++/Indentation Rules.tmPreferences";
         let metadata = LoadMetadata::quick_load(path).unwrap();
@@ -656,6 +791,7 @@ mod tests {
     /// pasted block keeps the indentation it came with — cannot be written as
     /// one.
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn the_indentation_flags_are_read() {
         let go = LoadMetadata::quick_load("testdata/Packages/Go/Indentation Rules.tmPreferences")
             .unwrap();
@@ -679,6 +815,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn parse_yaml_meta() {
         let path = "testdata/Packages/YAML/Indentation Rules.tmPreferences";
         let metaset = LoadMetadata::quick_load(path).unwrap();
@@ -688,6 +825,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn load_shell_vars() {
         let path = "testdata/Packages/AppleScript/Comments.tmPreferences";
         let metadata = LoadMetadata::quick_load(path).unwrap();
@@ -721,6 +859,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "yaml-load")]
     fn indent_rust() {
         let ps = SyntaxSet::load_from_folder("testdata/Packages/Rust").unwrap();
 
@@ -753,6 +892,37 @@ mod tests {
     /// Comment markers are strings. A number is not one, and it must not
     /// stop a later string marker from loading.
     #[test]
+    fn fold_scopes_are_read_and_a_malformed_one_is_left_out() {
+        let settings = serde_json::json!({
+            "indentParens": true,
+            "foldScopes": [
+                { "begin": "a.begin", "end": "a.end", "excludeTrailingNewlines": true },
+                { "begin": "b.begin" },
+                { "begin": "c.begin", "end": "c.end" },
+            ],
+        });
+        let set =
+            MetadataSet::from_raw(("source.x".into(), settings.as_object().cloned().unwrap()))
+                .unwrap();
+        let scopes = set.items.fold_scopes.unwrap();
+        let read: Vec<_> = scopes
+            .iter()
+            .map(|s| {
+                (
+                    s.begin.as_str(),
+                    s.end.as_str(),
+                    s.exclude_trailing_newlines,
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [("a.begin", "a.end", true), ("c.begin", "c.end", false)]
+        );
+        assert_eq!(set.items.indent_parens, Some(true));
+    }
+
+    #[test]
     fn metadata_load_skips_non_string_comment_marker() {
         let items = serde_json::json!({
             "shellVariables": {
@@ -784,6 +954,89 @@ mod tests {
         assert!(set.items.line_comment.is_none());
     }
 
+    /// As Sublime Text's `comment.py` reads them: an empty start is no
+    /// comment, an empty end makes a line comment, any suffix up to `_9`
+    /// counts, and the margin flag is the one beside the marker given.
+    #[test]
+    fn comment_markers_are_read_as_sublime_reads_them() {
+        let set = |vars: serde_json::Value| {
+            let items = serde_json::json!({ "shellVariables": vars });
+            MetadataSet::from_raw(("source.example".into(), items.as_object().cloned().unwrap()))
+                .unwrap()
+        };
+        let read = set(serde_json::json!({
+            "TM_COMMENT_START": "",
+            "TM_COMMENT_START_1": "/*",
+            "TM_COMMENT_END_1": "*/",
+            "TM_COMMENT_START_4": "# ",
+            "TM_COMMENT_END_4": "",
+            "TM_COMMENT_DISABLE_INDENT_4": "yes",
+        }));
+        assert_eq!(read.items.line_comment.as_deref(), Some("# "));
+        assert_eq!(read.items.block_comment, Some(("/*".into(), "*/".into())));
+        let all = |set: &MetadataSet| {
+            let metadata = Metadata {
+                scoped_metadata: vec![set.clone()],
+            };
+            let scoped = metadata.metadata_for_scope(&[Scope::new("source.example").unwrap()]);
+            let comments = scoped
+                .comments()
+                .map(|c| format!("{}…{}", c.start, c.end.unwrap_or("")));
+            comments.collect::<Vec<_>>()
+        };
+        assert_eq!(all(&read), ["/*…*/", "# …"]);
+        let metadata = Metadata {
+            scoped_metadata: vec![read],
+        };
+        let scope = Scope::new("source.example").unwrap();
+        assert!(metadata
+            .metadata_for_scope(&[scope])
+            .line_comment_disables_indent());
+
+        let read = set(serde_json::json!({
+            "TM_COMMENT_START": "// ",
+            "TM_COMMENT_START_2": "/*",
+            "TM_COMMENT_END_2": "*/",
+            "TM_COMMENT_DISABLE_INDENT_2": "yes",
+        }));
+        let metadata = Metadata {
+            scoped_metadata: vec![read],
+        };
+        assert!(
+            !metadata
+                .metadata_for_scope(&[scope])
+                .line_comment_disables_indent(),
+            "the flag beside the block comment is not the line comment's"
+        );
+
+        // A start whose end is not a string is neither comment, and its flag
+        // is not the one beside the marker given.
+        let read = set(serde_json::json!({
+            "TM_COMMENT_START": "#",
+            "TM_COMMENT_END": true,
+            "TM_COMMENT_DISABLE_INDENT": "yes",
+            "TM_COMMENT_START_2": "# ",
+        }));
+        assert_eq!(read.items.line_comment.as_deref(), Some("# "));
+        assert_eq!(all(&read), ["# …"]);
+        let metadata = Metadata {
+            scoped_metadata: vec![read],
+        };
+        assert!(!metadata
+            .metadata_for_scope(&[scope])
+            .line_comment_disables_indent());
+    }
+
+    /// Sublime's definitions write a marker holding a `<` as a CDATA section.
+    #[test]
+    #[cfg(all(feature = "default-syntaxes", feature = "metadata"))]
+    fn the_default_metadata_reads_cdata_markers() {
+        let set = crate::parsing::SyntaxSet::load_defaults_newlines();
+        let html = [Scope::new("text.html.basic").unwrap()];
+        let metadata = set.metadata().metadata_for_scope(&html);
+        assert_eq!(metadata.block_comment(), Some(("<!-- ", " -->")));
+    }
+
     #[test]
     fn metadata_load_keeps_a_string_comment_marker() {
         let items = serde_json::json!({
@@ -792,5 +1045,108 @@ mod tests {
         let items = items.as_object().cloned().unwrap();
         let set = MetadataSet::from_raw(("source.example".into(), items)).unwrap();
         assert_eq!(set.items.line_comment.as_deref(), Some("//"));
+    }
+
+    /// A file added to a built set speaks over what it had, not instead of it.
+    /// Asked of Sublime Text's `meta_info` with these three.
+    #[test]
+    fn the_comments_of_a_scope_are_merged_variable_by_variable() {
+        let set = |scope: &str, vars: serde_json::Value| {
+            let items = serde_json::json!({ "shellVariables": vars });
+            MetadataSet::from_raw((scope.into(), items.as_object().cloned().unwrap())).unwrap()
+        };
+        let language = serde_json::json!({ "TM_COMMENT_START": "// ", "TM_COMMENT_START_2": "/*", "TM_COMMENT_END_2": "*/" });
+        let metadata = Metadata {
+            scoped_metadata: vec![
+                set("source.pp", language),
+                set(
+                    "source.pp meta.inner",
+                    serde_json::json!({ "TM_COMMENT_START": "# " }),
+                ),
+                set(
+                    "source.pp meta.wrap",
+                    serde_json::json!({ "TM_COMMENT_START": "{/*", "TM_COMMENT_END": "*/}" }),
+                ),
+            ],
+        };
+        for (inside, expected) in [
+            ("meta.other", vec![("// ", None), ("/*", Some("*/"))]),
+            ("meta.inner", vec![("# ", None), ("/*", Some("*/"))]),
+            ("meta.wrap", vec![("{/*", Some("*/}")), ("/*", Some("*/"))]),
+        ] {
+            let scope = ["source.pp", inside].map(|name| Scope::new(name).unwrap());
+            let scoped = metadata.metadata_for_scope(&scope);
+            let read: Vec<_> = scoped.comments().map(|c| (c.start, c.end)).collect();
+            assert_eq!(read, expected, "{inside}");
+        }
+    }
+
+    /// Whatever the alphabet says of the selectors: what is loaded over a set is
+    /// there to change what it answers.
+    #[test]
+    fn metadata_merged_into_a_set_answers_where_both_match_equally() {
+        let raw = |scope: &str, start: &str| {
+            RawMetadataEntry {
+            path: PathBuf::from("a.tmPreferences"),
+            scope: scope.to_string(),
+            settings: serde_json::json!({ "shellVariables": [{ "name": "TM_COMMENT_START", "value": start }] })
+                .as_object()
+                .cloned()
+                .unwrap(),
+        }
+        };
+        let mut warnings = Vec::new();
+        for held in ["source.a, source.x", "source.x, source.z", "source.x"] {
+            let of = |loaded| LoadMetadata { loaded };
+            let merged = of(vec![raw(held, "held")])
+                .into_metadata(&mut warnings)
+                .merged_with_raw(
+                    of(vec![raw("source.x", "added"), raw("source", "vaguer")]),
+                    &mut warnings,
+                );
+            let scope = [Scope::new("source.x").unwrap()];
+            assert_eq!(
+                merged.metadata_for_scope(&scope).line_comment(),
+                Some("added"),
+                "{held}"
+            );
+        }
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn metadata_merged_into_a_set_keeps_what_it_does_not_say() {
+        let raw = |settings: serde_json::Value| {
+            let settings = settings.as_object().cloned().unwrap();
+            let (path, scope) = (PathBuf::from("a.tmPreferences"), "source.x".to_string());
+            let loaded = vec![RawMetadataEntry {
+                path,
+                scope,
+                settings,
+            }];
+            LoadMetadata { loaded }
+        };
+        let mut warnings = Vec::new();
+        let built = raw(serde_json::json!({
+            "increaseIndentPattern": "one",
+            "shellVariables": [{ "name": "TM_COMMENT_START", "value": "# " }],
+        }));
+        let added = raw(serde_json::json!({
+            "decreaseIndentPattern": "two",
+            "shellVariables": [
+                { "name": "TM_COMMENT_START_2", "value": "/*" },
+                { "name": "TM_COMMENT_END_2", "value": "*/" },
+            ],
+        }));
+        let merged = built
+            .into_metadata(&mut warnings)
+            .merged_with_raw(added, &mut warnings);
+        let items = &merged.scoped_metadata[0].items;
+        assert!(items.increase_indent_pattern.is_some() && items.decrease_indent_pattern.is_some());
+        assert_eq!(items.line_comment.as_deref(), Some("# "));
+        assert_eq!(items.block_comment, Some(("/*".into(), "*/".into())));
+        // One with nothing to read, as a symbol list is, is no news.
+        raw(serde_json::json!({ "showInSymbolList": 1 })).into_metadata(&mut warnings);
+        assert_eq!(warnings, Vec::<String>::new());
     }
 }

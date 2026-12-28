@@ -1,0 +1,2 @@
+loading syntax definitions from testdata/Packages
+exiting with code 0

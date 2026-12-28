@@ -12,6 +12,8 @@ fn public_api() {
     // Derive the public API from the rustdoc JSON
     let public_api = public_api::Builder::from_rustdoc_json(rustdoc_json)
         .omit_blanket_impls(true)
+        // Keeps the snapshot as public-api wrote it before 0.53 made names opt-in.
+        .include_function_parameter_names(true)
         .build()
         .unwrap();
 

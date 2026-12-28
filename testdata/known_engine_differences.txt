@@ -1,0 +1,4 @@
+565c565
+< file	testdata/Packages/Rust/tests/syntax_test_misc.rs	Rust	63	594fb352b427503c
+---
+> file	testdata/Packages/Rust/tests/syntax_test_misc.rs	Rust	63	c0592357ab6f639a

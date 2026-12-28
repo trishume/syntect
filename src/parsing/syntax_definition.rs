@@ -23,20 +23,38 @@ pub struct EscapeInfo {
     pub escape_regex: Regex,
     pub has_captures: bool,
     pub escape_captures: Option<CaptureMapping>,
-    /// Raw escape regex string as written in YAML, before variable resolution.
-    /// Stored to enable re-resolution when variables are merged via extends.
-    #[serde(skip)]
-    pub(crate) raw_escape_regex_str: Option<String>,
 }
 
 /// An opaque ID for a [`Context`].
+///
+/// Two `u32`s rather than `usize`s: a set has nowhere near four billion
+/// syntaxes or contexts, and every context and stack level carries these.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub struct ContextId {
     /// Index into [`SyntaxSet::syntaxes`]
-    pub(crate) syntax_index: usize,
+    syntax_index: u32,
 
     /// Index into [`crate::parsing::LazyContexts::contexts`] for the [`Self::syntax_index`] syntax
-    pub(crate) context_index: usize,
+    context_index: u32,
+}
+
+impl ContextId {
+    pub(crate) fn new(syntax_index: usize, context_index: usize) -> ContextId {
+        let narrow =
+            |index: usize| u32::try_from(index).expect("a set holds fewer than 2^32 of these");
+        ContextId {
+            syntax_index: narrow(syntax_index),
+            context_index: narrow(context_index),
+        }
+    }
+
+    pub(crate) fn syntax_index(self) -> usize {
+        self.syntax_index as usize
+    }
+
+    pub(crate) fn context_index(self) -> usize {
+        self.context_index as usize
+    }
 }
 
 /// The main data structure representing a syntax definition loaded from a
@@ -76,7 +94,8 @@ fn one() -> usize {
 }
 
 /// How a child context should merge with its parent during extends resolution.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(not(feature = "yaml-load"), allow(dead_code))]
 pub(crate) enum ContextMergeMode {
     /// Replace the parent context entirely (default behavior).
     #[default]
@@ -191,11 +210,8 @@ pub struct MatchPattern {
     pub scope: Vec<Scope>,
     pub captures: Option<CaptureMapping>,
     pub operation: MatchOperation,
-    pub with_prototype: Option<ContextReference>,
-    /// Raw regex string as written in YAML, before variable resolution and transforms.
-    /// Stored to enable re-resolution when variables are overridden via extends.
-    #[serde(skip)]
-    pub(crate) raw_regex_str: Option<String>,
+    /// Boxed, since few rules have one and every rule would carry its size.
+    pub with_prototype: Option<Box<ContextReference>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -272,7 +288,7 @@ pub enum MatchOperation {
     /// region for normal patterns.
     Embed {
         contexts: Vec<ContextReference>,
-        escape: EscapeInfo,
+        escape: Box<EscapeInfo>,
         /// Number of contexts to pop before pushing the embedded contexts.
         /// In Sublime Text, `pop: N` combined with `embed:` pops N contexts
         /// then pushes the embedded syntax with escape priority.
@@ -282,11 +298,12 @@ pub enum MatchOperation {
 }
 
 impl<'a> Iterator for MatchIter<'a> {
-    type Item = (&'a Context, usize);
+    type Item = Result<(&'a Context, usize), ParsingError>;
 
-    fn next(&mut self) -> Option<(&'a Context, usize)> {
+    /// A context that cannot be unpacked ends the walk with its error.
+    fn next(&mut self) -> Option<Self::Item> {
         self.next_with_id()
-            .map(|(_, context, index)| (context, index))
+            .map(|step| step.map(|(_, context, index)| (context, index)))
     }
 }
 
@@ -305,69 +322,62 @@ impl<'a> MatchIter<'a> {
         self.index_stack.push(0);
     }
 
-    fn next_with_id(&mut self) -> Option<(Option<ContextId>, &'a Context, usize)> {
-        loop {
-            if self.ctx_stack.is_empty() {
-                return None;
+    /// Follows the include at `pattern`, if it is one that resolved.
+    fn include(&mut self, pattern: &'a Pattern) -> Result<(), ParsingError> {
+        let (context_id, with_prototype) = match pattern {
+            Pattern::Include(ContextReference::Direct(id)) => (id, false),
+            Pattern::IncludeWithPrototype(ContextReference::Direct(id)) => (id, true),
+            // An include that did not resolve adds nothing.
+            _ => return Ok(()),
+        };
+        let ctx_ptr = self.syntax_set.get_context(context_id)?;
+        // The included context goes on first,
+        // and the prototype on top of it. `ctx_stack` is a
+        // stack — `next` reads its *last* entry — so whatever
+        // is pushed last is iterated first, and pushing the
+        // prototype first put its patterns after every one of
+        // the included context's. A prototype outranks the
+        // context it is attached to (`find_best_match` chains
+        // `cur_prototype` before `cur_context` for exactly
+        // that reason), and at an equal start position the
+        // earlier pattern wins, so the order was the whole
+        // difference: HAML's `- include:
+        // scope:source.ruby.rails.embedded.haml` with
+        // `apply_prototype: true` never saw that syntax's
+        // prototype rule for a line-ending `|`, and Ruby's
+        // bitwise-or rule took it instead.
+        self.enter(*context_id, ctx_ptr);
+        if with_prototype && ctx_ptr.meta_include_prototype.unwrap_or(true) {
+            if let Some(ref proto_id) = ctx_ptr.prototype {
+                let proto_ctx = self.syntax_set.get_context(proto_id)?;
+                self.enter(*proto_id, proto_ctx);
             }
-            // uncomment for debugging infinite recursion
-            // println!("{:?}", self.index_stack);
-            // use std::thread::sleep_ms;
-            // sleep_ms(500);
-            let last_index = self.ctx_stack.len() - 1;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn next_with_id(
+        &mut self,
+    ) -> Option<Result<(Option<ContextId>, &'a Context, usize), ParsingError>> {
+        loop {
+            let last_index = self.ctx_stack.len().checked_sub(1)?;
             let (id, context) = self.ctx_stack[last_index];
             let index = self.index_stack[last_index];
             self.index_stack[last_index] = index + 1;
-            if index < context.patterns.len() {
-                match context.patterns[index] {
-                    Pattern::Match(_) => {
-                        return Some((id, context, index));
-                    }
-                    Pattern::Include(ref ctx_ref) => {
-                        let (context_id, ctx_ptr) = match *ctx_ref {
-                            ContextReference::Direct(ref context_id) => (
-                                *context_id,
-                                self.syntax_set.get_context(context_id).unwrap(),
-                            ),
-                            _ => return self.next_with_id(), // skip this and move onto the next one
-                        };
-                        self.enter(context_id, ctx_ptr);
-                    }
-                    Pattern::IncludeWithPrototype(ref ctx_ref) => {
-                        let context_id = match *ctx_ref {
-                            ContextReference::Direct(ref id) => id,
-                            _ => return self.next_with_id(),
-                        };
-                        let ctx_ptr = self.syntax_set.get_context(context_id).unwrap();
-                        // The included context goes on first,
-                        // and the prototype on top of it. `ctx_stack` is a
-                        // stack — `next` reads its *last* entry — so whatever
-                        // is pushed last is iterated first, and pushing the
-                        // prototype first put its patterns after every one of
-                        // the included context's. A prototype outranks the
-                        // context it is attached to (`find_best_match` chains
-                        // `cur_prototype` before `cur_context` for exactly
-                        // that reason), and at an equal start position the
-                        // earlier pattern wins, so the order was the whole
-                        // difference: HAML's `- include:
-                        // scope:source.ruby.rails.embedded.haml` with
-                        // `apply_prototype: true` never saw that syntax's
-                        // prototype rule for a line-ending `|`, and Ruby's
-                        // bitwise-or rule took it instead.
-                        //
-                        // Also include the external syntax's prototype if the context allows it
-                        self.enter(*context_id, ctx_ptr);
-                        if ctx_ptr.meta_include_prototype.unwrap_or(true) {
-                            if let Some(ref proto_id) = ctx_ptr.prototype {
-                                let proto_ctx = self.syntax_set.get_context(proto_id).unwrap();
-                                self.enter(*proto_id, proto_ctx);
-                            }
-                        }
+            match context.patterns.get(index) {
+                Some(Pattern::Match(_)) => return Some(Ok((id, context, index))),
+                Some(pattern) => {
+                    if let Err(err) = self.include(pattern) {
+                        self.ctx_stack.clear();
+                        self.index_stack.clear();
+                        return Some(Err(err));
                     }
                 }
-            } else {
-                self.ctx_stack.pop();
-                self.index_stack.pop();
+                None => {
+                    self.ctx_stack.pop();
+                    self.index_stack.pop();
+                }
             }
         }
     }
@@ -395,32 +405,38 @@ pub(crate) fn pattern_runs(
     id: ContextId,
 ) -> Result<&[PatternRun], ParsingError> {
     let context = syntax_set.get_context(&id)?;
-    Ok(context.runs.0.get_or_init(|| {
-        let mut walk = MatchIter {
-            syntax_set,
-            ctx_stack: vec![(Some(id), context)],
-            index_stack: vec![0],
-        };
-        let mut runs: Vec<PatternRun> = Vec::new();
-        while let Some((at, _, index)) = walk.next_with_id() {
-            // Only the context the walk started from has no id, and it is `id`.
-            let at = at.unwrap_or(id);
-            let index = index as u32;
-            match runs.last_mut() {
-                Some(run) if run.context == at && run.to == index => run.to += 1,
-                _ => runs.push(PatternRun {
-                    context: at,
-                    from: index,
-                    to: index + 1,
-                }),
-            }
+    if let Some(runs) = context.runs.0.get() {
+        return Ok(runs);
+    }
+    let mut walk = MatchIter {
+        syntax_set,
+        ctx_stack: vec![(Some(id), context)],
+        index_stack: vec![0],
+    };
+    let mut runs: Vec<PatternRun> = Vec::new();
+    while let Some(step) = walk.next_with_id() {
+        let (at, _, index) = step?;
+        // Only the context the walk started from has no id, and it is `id`.
+        let at = at.unwrap_or(id);
+        let index = index as u32;
+        match runs.last_mut() {
+            Some(run) if run.context == at && run.to == index => run.to += 1,
+            _ => runs.push(PatternRun {
+                context: at,
+                from: index,
+                to: index + 1,
+            }),
         }
-        runs.into_boxed_slice()
-    }))
+    }
+    Ok(context.runs.0.get_or_init(|| runs.into_boxed_slice()))
 }
 
 impl Context {
     /// Returns the match pattern at an index
+    ///
+    /// # Errors
+    ///
+    /// `ParsingError::BadMatchIndex` if the pattern at `index` is not a match pattern.
     pub fn match_at(&self, index: usize) -> Result<&MatchPattern, ParsingError> {
         match self.patterns[index] {
             Pattern::Match(ref match_pat) => Ok(match_pat),
@@ -431,6 +447,10 @@ impl Context {
 
 impl ContextReference {
     /// find the pointed to context
+    ///
+    /// # Errors
+    ///
+    /// `ParsingError::UnresolvedContextReference` for a reference that is not linked, `ParsingError::MissingContext` if `syntax_set` does not hold the context it names, and `ParsingError::CorruptLazyContexts` if that context does not unpack.
     pub fn resolve<'a>(&self, syntax_set: &'a SyntaxSet) -> Result<&'a Context, ParsingError> {
         match *self {
             ContextReference::Direct(ref context_id) => syntax_set.get_context(context_id),
@@ -439,6 +459,10 @@ impl ContextReference {
     }
 
     /// get the context ID this reference points to
+    ///
+    /// # Errors
+    ///
+    /// `ParsingError::UnresolvedContextReference` for a reference that is not linked to a context.
     pub fn id(&self) -> Result<ContextId, ParsingError> {
         match *self {
             ContextReference::Direct(ref context_id) => Ok(*context_id),
@@ -490,11 +514,11 @@ impl MatchPattern {
             scope,
             captures,
             operation,
-            with_prototype,
-            raw_regex_str: None,
+            with_prototype: with_prototype.map(Box::new),
         }
     }
 
+    #[cfg(feature = "yaml-load")]
     pub(crate) fn new_with_raw(
         has_captures: bool,
         regex_str: String,
@@ -506,26 +530,30 @@ impl MatchPattern {
     ) -> MatchPattern {
         MatchPattern {
             has_captures,
-            regex: Regex::new(regex_str),
+            regex: Regex::with_written(regex_str, Some(raw_regex_str.into())),
             scope,
             captures,
             operation,
-            with_prototype,
-            raw_regex_str: Some(raw_regex_str),
+            with_prototype: with_prototype.map(Box::new),
         }
     }
 
     /// Used by the parser to compile a regex which needs to reference
     /// regions from another matched pattern.
     pub fn regex_with_refs(&self, region: &Region, text: &str) -> Regex {
-        let new_regex = substitute_backrefs_in_regex(self.regex.regex_str(), |i| {
-            region.pos(i).map(|(start, end)| escape(&text[start..end]))
-        });
+        let new_regex = self.regex_str_with_refs(region, text);
 
         // No prefilter. This pattern is rebuilt at every
         // token it is tried at, so working one out costs a `regex-syntax`
         // parse per token to save at most a single search.
         Regex::new_unfiltered(new_regex)
+    }
+
+    /// The pattern string [`regex_with_refs`](Self::regex_with_refs) compiles.
+    pub(crate) fn regex_str_with_refs(&self, region: &Region, text: &str) -> String {
+        substitute_backrefs_in_regex(self.regex.regex_str(), |i| {
+            region.pos(i).map(|(start, end)| escape(&text[start..end]))
+        })
     }
 
     pub fn regex(&self) -> &Regex {
@@ -557,7 +585,6 @@ mod tests {
             captures: None,
             operation: MatchOperation::None,
             with_prototype: None,
-            raw_regex_str: None,
         };
         let r = Regex::new(r"(\\\[\]\(\))(b)(c)(d)(e)".into());
         let s = r"\[]()bcde";

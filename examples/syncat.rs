@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use std::io::BufRead;
 use std::path::Path;
 use syntect::dumps::{dump_to_file, from_dump_file};
-use syntect::easy::HighlightFile;
+use syntect::easy::{FinalLine, HighlightFile};
 use syntect::highlighting::{Style, Theme, ThemeSet};
 use syntect::parsing::SyntaxSet;
 use syntect::util::as_24_bit_terminal_escaped;
@@ -47,11 +47,6 @@ fn main() {
         "no-default-syntaxes",
         "Doesn't load default syntaxes, intended for use with --extra-syntaxes.",
     );
-    opts.optflag(
-        "n",
-        "no-newlines",
-        "Uses the no newlines versions of syntaxes and dumps.",
-    );
     opts.optflag("c", "cache-theme", "Cache the parsed theme file.");
 
     let matches = match opts.parse(&args[1..]) {
@@ -61,18 +56,15 @@ fn main() {
         }
     };
 
-    let no_newlines = matches.opt_present("no-newlines");
     let mut ss = if matches.opt_present("no-default-syntaxes") {
         SyntaxSet::new()
-    } else if no_newlines {
-        SyntaxSet::load_defaults_nonewlines()
     } else {
         SyntaxSet::load_defaults_newlines()
     };
 
     if let Some(folder) = matches.opt_str("extra-syntaxes") {
         let mut builder = ss.into_builder();
-        builder.add_from_folder(folder, !no_newlines).unwrap();
+        builder.add_from_folder(folder).unwrap();
         ss = builder.build();
     }
 
@@ -117,25 +109,25 @@ fn main() {
             // doesn't return strings with a `\n`, and including the `\n` gets us more robust highlighting.
             // See the documentation for `SyntaxSetBuilder::add_from_folder`.
             // It also allows re-using the line buffer, which should be a tiny bit faster.
-            let mut line = String::new();
-            while highlighter.reader.read_line(&mut line).unwrap() > 0 {
-                if no_newlines && line.ends_with('\n') {
-                    let _ = line.pop();
-                }
-
-                {
-                    let regions: Vec<(Style, &str)> = highlighter
-                        .highlight_lines
-                        .highlight_line(&line, &ss)
-                        .unwrap();
+            // A line is printed once no later line can change how it reads, which
+            // for a syntax with `branch_point`s can be a few lines later.
+            let print_final = |lines: Vec<FinalLine>| {
+                for final_line in lines {
+                    let regions: Vec<(Style, &str)> = final_line.regions();
                     print!("{}", as_24_bit_terminal_escaped(&regions[..], true));
                 }
+            };
+            let mut line = String::new();
+            while highlighter.reader.read_line(&mut line).unwrap() > 0 {
+                print_final(
+                    highlighter
+                        .highlight_lines
+                        .highlight_line_final(&line, &ss)
+                        .unwrap(),
+                );
                 line.clear();
-
-                if no_newlines {
-                    println!();
-                }
             }
+            print_final(highlighter.highlight_lines.finish());
 
             // Clear the formatting
             println!("\x1b[0m");

@@ -4,7 +4,6 @@
 [![Documentation](https://docs.rs/syntect/badge.svg)](https://docs.rs/syntect)
 [![Crates.io](https://img.shields.io/crates/l/syntect.svg?maxAge=2591000)]()
 [![Build Status](https://github.com/trishume/syntect/actions/workflows/CI.yml/badge.svg)](https://github.com/trishume/syntect/actions)
-[![codecov](https://codecov.io/gh/trishume/syntect/branch/master/graph/badge.svg)](https://codecov.io/gh/trishume/syntect)
 
 `syntect` is a syntax highlighting library for Rust that uses [Sublime Text syntax definitions](http://www.sublimetext.com/docs/3/syntax.html#include-syntax).
 It aims to be a good solution for any Rust project that needs syntax highlighting, including deep integration with text editors written in Rust.
@@ -96,7 +95,10 @@ Currently `syntect` is one of the faster syntax highlighting engines, but not th
 - [x] Cache regex matches to reduce number of times oniguruma is asked to search a line
 - [x] Accelerate scope lookups to reduce how much selector matching has to be done to highlight a list of scope operations
 - [x] Lazily compile regexes so startup time isn't taken compiling a thousand regexes for Actionscript that nobody will use
-- [ ] Optionally use the fancy-regex crate. Unfortunately this isn't yet faster than oniguruma on our benchmarks but it might be in the future.
+- [x] Compile each distinct pattern once, shared by every syntax, context and clone of a set that holds it
+- [x] Skip a regex search when the literals every match must contain are not on the line
+- [x] Unpack each context of a syntax only when a parse first reaches it, so a language's first colours do not wait for the rest of it
+- [x] Optionally use the fancy-regex crate (see [below](#pure-rust-fancy-regex-mode-without-onig)). It is not yet faster than Oniguruma on our benchmarks, but it might be in the future.
 
 The current perf numbers are below.
 These numbers may get better if more of the things above are implemented, but they're better than many other text editors.
@@ -123,7 +125,7 @@ Syntect makes heavy use of [cargo features](http://doc.crates.io/manifest.html#t
 In particular, it is possible to use the highlighting component of syntect without the parser (for instance when hand-rolling a higher performance parser for a particular language), by adding `default-features = false` to the syntect entry in your `Cargo.toml`.
 
 If you disable default features and enable `parsing` explicitly, also enable
-a regex backend: `regex-onig` or `regex-fancy`. This applies to documentation
+a regex backend: `regex-onig`, `regex-fancy` or `regex-ferroni`. This applies to documentation
 builds as well. For example, to build the parser docs without Oniguruma:
 
 ```bash
@@ -159,6 +161,14 @@ Due to the way Cargo features work, if any crate you depend on depends on `synte
 
 **Note:** The `fancy-regex` engine is *absurdly* slow in debug mode, because the regex engine (the main hot spot of highlighting) is now in Rust instead of C that's always built with optimizations. Consider using release mode or `onig` when testing.
 
+## Pure Rust Oniguruma, `regex-ferroni`
+
+`regex-ferroni` uses [Ferroni](https://crates.io/crates/ferroni), Oniguruma ported to Rust: Oniguruma's reading of every pattern, with no C library to build or link. Given Oniguruma's own syntax it reads the same scope operations as `onig` on every file of the test corpus.
+
+```toml
+syntect = { version = "6", default-features = false, features = ["default-ferroni"]}
+```
+
 ## Caching
 
 Because `syntect`'s API exposes internal cacheable data structures, there is a caching strategy that text editors can use that allows the text on screen to be re-rendered instantaneously regardless of the file size when a change is made after the initial highlight.
@@ -176,6 +186,16 @@ And you can reduce this asymptotically to the length of the viewport by caching 
 Any time the file is changed the latest cached state is found, the cache is cleared after that point, and a background job is started.
 Any already running jobs are stopped because they would be working on old state. This way you can just have one thread dedicated to highlighting that is always doing the most up-to-date work, or sleeping.
 
+Where `ParseState::is_inert` is true, as in Plain Text, no later line has anything to parse: use that state for any line further down instead of parsing the way there.
+
+Syntaxes that use `branch_point` and `fail` change this in three ways:
+
+- While `ParseState::is_speculative` is true, a `fail` on a later line can still revise lines already returned. Do not cache a state there; cache the next one that is not speculative.
+- When a `fail` revises earlier lines, the line that triggered it returns their new operations in `ParseLineOutput::replayed`, each with the number of the line it replaces. Apply those before drawing anything after them.
+- A re-highlight can stop early: once the new state `is_equivalent_to` the cached state at the same line, every line after that comes out as it did before.
+
+`HighlightLines` and `ClassedHTMLGenerator` do the first two themselves. `HighlightLines::highlight_line` cannot take back a line it has handed out, so `HighlightLines::highlight_line_final` hands back each line only once nothing can change it, as `syncat` uses it.
+
 ## Parallelizing
 
 Since 3.0, `syntect` can be used to do parsing/highlighting in parallel.
@@ -187,10 +207,9 @@ So you can directly deserialize a fully linked `SyntaxSet` and start using it fo
 Before, it was always necessary to do linking first.
 
 It is worth mentioning that regex compilation is done lazily only when the regexes are actually needed.
-Once a regex has been compiled, the compiled version is used for all threads after that.
-Note that this is done using interior mutability, so if multiple threads happen to encounter the same uncompiled regex at the same time, compiling might happen multiple times.
-After that, one of the compiled regexes will be used.
-When a `SyntaxSet` is cloned, the regexes in the cloned set will need to be recompiled currently.
+Each regex is compiled once, by the first thread to need it, and the compiled version is used for all threads after that.
+A cloned `SyntaxSet` shares the compiled regexes of the set it was cloned from, as does every pattern in the set with the same text.
+A syntax's contexts are likewise unpacked when a parse first reaches them; `SyntaxSet::materialize` unpacks the rest of a syntax ahead of time, and `SyntaxSet::forget_contexts` lets a long-running process drop the ones it no longer uses.
 
 For adding parallelism to a previously single-threaded program, the recommended thread pooling is [`rayon`](https://github.com/nikomatsakis/rayon).
 However, if you're working in an already-threaded context where there might be more threads than you want (such as writing a handler for an Iron request), the recommendation is to force all highlighting to be done within a fixed-size thread pool using [`rust-scoped-pool`](https://github.com/reem/rust-scoped-pool).
@@ -210,6 +229,9 @@ There's a number of examples of programs that use `syntect` in the `examples` fo
 - [`faiyels`](https://github.com/trishume/faiyels) is a little code minimap visualizer I wrote that uses `syntect` for highlighting.
 - `parsyncat` is like `syncat`, but accepts multiple files and highlights them in parallel.
   It demonstrates how to use `syntect` from multiple threads.
+- `syntest` runs Sublime Text's syntax test files (`syntax_test_*`) against a folder of definitions, without Sublime Text installed.
+- `synops` parses a corpus with whichever regex engine it was built with and prints a digest of every file's scope operations, so builds with the two engines can be compared with `diff` (`make engines`).
+- `synregex` does the same for the regexes of a folder of TextMate grammars, searched over their sample files (`make grammars`).
 
 Here's that stats that `synstats` extracts from `syntect`'s codebase (not including examples and test data) as of [this commit](https://github.com/trishume/syntect/commit/10baa6888f84ea4ae35c746526302a8ff4956eb1):
 
@@ -263,6 +285,7 @@ Below is a list of projects using Syntect, in approximate order by how long they
 - [zsh-patina](https://github.com/michel-kraemer/zsh-patina), a blazingly fast Zsh syntax highlighter.
 - [leaf](https://github.com/RivoLink/leaf), a GUI-like terminal Markdown previewer, uses `syntect` for code blocks.
 - [Spekter](https://gitlab.com/hallyhaa/spekter), an instant directory and file diff tool.
+- [Murci](https://github.com/titoBouzout/murci), a native, multiplatform code editor in Rust, uses `syntect` for syntax highlighting.
 
 ## License and Acknowledgements
 
@@ -271,3 +294,4 @@ They deserve lots of credit for where `syntect` is today. For example @robinst i
 
 Thanks to [Textmate 2](https://github.com/textmate/textmate) and @defuz's [sublimate](https://github.com/defuz/sublimate) for the existing open source code I used as inspiration and in the case of sublimate's `tmTheme` loader, copy-pasted.
 All code (including defuz's sublimate code) is released under the MIT license.
+The syntaxes and themes the default features bundle come from other projects, under their own licences: [ASSETS.md](ASSETS.md) lists each, with its source and licence.

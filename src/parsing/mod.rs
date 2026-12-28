@@ -4,10 +4,14 @@
 //!
 //! [`SyntaxSet`]: struct.SyntaxSet.html
 
+#[cfg(feature = "parsing")]
+mod line_ops;
 #[cfg(feature = "metadata")]
 pub mod metadata;
 #[cfg(feature = "parsing")]
 mod parser;
+#[cfg(feature = "parsing")]
+mod rewrite;
 #[cfg(feature = "parsing")]
 pub mod syntax_definition;
 #[cfg(feature = "parsing")]
@@ -19,6 +23,8 @@ mod yaml_load;
 mod regex;
 mod scope;
 
+#[cfg(feature = "parsing")]
+pub use self::line_ops::LineOps;
 #[cfg(feature = "metadata")]
 pub use self::metadata::*;
 #[cfg(feature = "parsing")]
