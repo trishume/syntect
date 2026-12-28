@@ -38,6 +38,7 @@
 
 ### Fixes
 
+- A branch that opens itself again where it was, after failing further on, ends the line instead of hanging
 - A rule whose `branch` runs out of alternatives keeps its `pop: N`, instead of leaving its contexts open
 - As many contexts can be open as in Sublime Text, two and a half times those before; a rule past that keeps its scopes and enters what fits, instead of not matching
 - `pop: N` in an embedded syntax stops at the `embed`, which only its `escape` leaves

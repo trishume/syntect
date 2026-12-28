@@ -3101,6 +3101,14 @@ contexts:
         }
     }
 
+    /// A branch whose last alternative opens it again where it was is a loop,
+    /// and ends the line, known to fail there or not.
+    #[test]
+    fn a_branch_that_opens_itself_again_ends_the_line() {
+        let set = set_of(&["%YAML 1.2\n---\nname: Again\nscope: source.again\ncontexts:\n  main:\n    - match: d\n      push: two\n  one:\n    - match: a\n    - match: g\n      fail: b\n  two:\n    - match: (?=a)\n      pop: 2\n      branch_point: b\n      branch: [one, two]\n"]);
+        assert_eq!(columns(&set, "Again", "dgag\n").len(), 5);
+    }
+
     /// `pop: N` in what is embedded stops at the `embed`, which only its
     /// `escape` leaves.
     #[test]

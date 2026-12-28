@@ -2898,9 +2898,12 @@ impl ParseState {
         )?;
         if is_branch {
             if let Some((failed, actions)) = self.known_to_fail() {
-                // As if they had been read again, to the same end.
-                *non_consuming_actions = actions;
                 let opened = self.branch_points.last_mut().expect("just opened");
+                // As if they had been read again, to the same end: counted on
+                // where the last one was here, for that may be a loop.
+                if actions.0 != opened.match_start {
+                    *non_consuming_actions = actions;
+                }
                 opened.next_alternative = failed;
                 let name = opened.name.clone();
                 return self.handle_fail(
