@@ -3157,9 +3157,24 @@ contexts:
     /// other; what `extends` merges; references by path; and file names.
     #[test]
     fn the_probes_come_out_as_sublime_text_answered_them() {
-        let answers: Value =
-            serde_json::from_str(include_str!("../testdata/sublime_probes/answers.json")).unwrap();
-        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sublime_answers");
+        let answers = include_str!("../testdata/sublime_probes/answers.json");
+        come_out_as_written(&serde_json::from_str(answers).unwrap(), "sublime_answers");
+    }
+
+    /// And where Sublime Text has it wrong, or refuses the definition, as this
+    /// means to answer: `sublime` is what it made of the same.
+    #[test]
+    fn the_differences_kept_on_purpose_stay() {
+        let ours = include_str!("../testdata/sublime_probes/differences.json");
+        let ours: Value = serde_json::from_str(ours).unwrap();
+        for (id, case) in ours.as_object().unwrap() {
+            assert_ne!(case["scopes"], case["sublime"], "{id} is no difference");
+        }
+        come_out_as_written(&ours, "sublime_differences");
+    }
+
+    fn come_out_as_written(answers: &Value, folder: &str) {
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
         let mut wrong = Vec::new();
         for (id, case) in answers.as_object().unwrap() {
             let root = folder.join(id);
@@ -3234,6 +3249,8 @@ contexts:
             ("- match: 'a'\n      scope: k.a\n      embed: empty", true),
             ("- match: ''\n      push: nowhere", false),
             ("- match: 'a('\n      scope: k.a", false),
+            // Only a `pop` and an `escape` refer to what entered the context.
+            ("- match: 'a\\1'\n      scope: k.a", false),
             ("- match: 'a'\n      scope: k.a\n      embed: empty\n      escape: '('", false),
             ("- match: 'a'\n      scope: k.a\n      push:\n        - match: 'z('\n        - match: ''\n          pop: 1", true),
             ("- meta_scope:", false),

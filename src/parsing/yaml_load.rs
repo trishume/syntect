@@ -305,7 +305,7 @@ impl SyntaxDefinition {
             first_line_match = if state.defer_regex_validation {
                 Some(raw.to_owned())
             } else {
-                match Self::parse_regex(raw, &mut state) {
+                match Self::parse_regex(raw, Backrefs::Own, &mut state) {
                     Ok(regex) => Some(regex),
                     Err(err) => {
                         state.leave_out("its first_line_match", err)?;
@@ -505,7 +505,17 @@ impl SyntaxDefinition {
         namer: &mut ContextNamer,
     ) -> Result<MatchPattern, ParseSyntaxError> {
         let raw_regex = get_key(map, "match", text_of)?;
-        let regex_str = Self::parse_regex(&raw_regex, state)?;
+        let pop = get_key(map, "pop", |y| {
+            y.as_i64().or(match y.as_bool() {
+                Some(true) => Some(1),
+                _ => None,
+            })
+        });
+        let backrefs = match pop {
+            Ok(_) => Backrefs::Filled,
+            Err(_) => Backrefs::Own,
+        };
+        let regex_str = Self::parse_regex(&raw_regex, backrefs, state)?;
 
         let scope = get_key(map, "scope", |x| x.as_str())
             .ok()
@@ -519,12 +529,7 @@ impl SyntaxDefinition {
         };
 
         let mut has_captures = false;
-        let operation = if let Ok(y) = get_key(map, "pop", |y| {
-            y.as_i64().or(match y.as_bool() {
-                Some(true) => Some(1),
-                _ => None,
-            })
-        }) {
+        let operation = if let Ok(y) = pop {
             let pop_count = pop_count_from_yaml(y)?;
             // Thanks @wbond for letting me know this is the correct way to check for captures
             has_captures = state
@@ -698,7 +703,7 @@ impl SyntaxDefinition {
         state: &mut ParserState,
     ) -> Result<EscapeInfo, ParseSyntaxError> {
         let raw = escape.as_str().ok_or(ParseSyntaxError::TypeMismatch)?;
-        let regex = Self::parse_regex(raw, state)?;
+        let regex = Self::parse_regex(raw, Backrefs::Filled, state)?;
         let has_captures = state
             .backref_regex
             .search(&regex, 0, regex.len(), None, true);
@@ -739,18 +744,26 @@ impl SyntaxDefinition {
         }
     }
 
-    fn parse_regex(raw_regex: &str, state: &mut ParserState) -> Result<String, ParseSyntaxError> {
+    fn parse_regex(
+        raw_regex: &str,
+        backrefs: Backrefs,
+        state: &mut ParserState,
+    ) -> Result<String, ParseSyntaxError> {
         let regex = state.variables.resolve(raw_regex)?;
         if !state.defer_regex_validation {
-            validate_once(&regex, &mut state.validated)?;
+            validate_once(&regex, backrefs, &mut state.validated)?;
         }
         Ok(regex)
     }
 
-    fn try_compile_regex(regex_str: &str) -> Result<(), ParseSyntaxError> {
-        // Replace backreferences with a placeholder value that will also appear in errors
-        let regex_str =
-            substitute_backrefs_in_regex(regex_str, |i| Some(format!("<placeholder_{}>", i)));
+    fn try_compile_regex(regex_str: &str, backrefs: Backrefs) -> Result<(), ParseSyntaxError> {
+        let regex_str = match backrefs {
+            Backrefs::Own => regex_str.to_owned(),
+            // A placeholder value that will also appear in errors.
+            Backrefs::Filled => {
+                substitute_backrefs_in_regex(regex_str, |i| Some(format!("<placeholder_{}>", i)))
+            }
+        };
 
         if let Some(error) = Regex::try_compile(&regex_str) {
             Err(ParseSyntaxError::RegexCompileError(regex_str, error))
@@ -905,11 +918,12 @@ fn undefined_variable(name: &str) -> String {
 /// Applies the full pipeline: resolve_variables → replace_posix → tidy → newlines → try_compile.
 pub(crate) fn re_resolve_regex(
     raw: &str,
+    backrefs: Backrefs,
     variables: &mut rewrite::Expanded<&HashMap<String, String>>,
     validated: &mut HashSet<String>,
 ) -> Result<String, ParseSyntaxError> {
     let regex = variables.resolve(raw)?;
-    validate_once(&regex, validated)?;
+    validate_once(&regex, backrefs, validated)?;
     Ok(regex)
 }
 
@@ -918,12 +932,34 @@ pub(crate) fn re_resolve_regex(
 /// child of an `extends` re-resolves all it inherited, so one string is asked
 /// many times; compiling is most of what loading a definition costs, and what
 /// it finds out is thrown away.
-fn validate_once(regex: &str, validated: &mut HashSet<String>) -> Result<(), ParseSyntaxError> {
+fn validate_once(
+    regex: &str,
+    backrefs: Backrefs,
+    validated: &mut HashSet<String>,
+) -> Result<(), ParseSyntaxError> {
+    let has_backref = || regex.as_bytes().windows(2).any(is_backref);
+    // `validated` does not say which way a pattern with one was compiled.
+    if backrefs == Backrefs::Own && has_backref() {
+        return SyntaxDefinition::try_compile_regex(regex, backrefs);
+    }
     if !validated.contains(regex) {
-        SyntaxDefinition::try_compile_regex(regex)?;
+        SyntaxDefinition::try_compile_regex(regex, backrefs)?;
         validated.insert(regex.to_owned());
     }
     Ok(())
+}
+
+fn is_backref(two: &[u8]) -> bool {
+    two[0] == b'\\' && two[1].is_ascii_digit()
+}
+
+/// What `\1` is in a pattern once a line is parsed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Backrefs {
+    /// The text of a group of what entered the context: in a `pop` and an `escape`.
+    Filled,
+    /// A group of the pattern's own.
+    Own,
 }
 
 /// Re-resolve all regexes in a SyntaxDefinition that have a stored raw_regex_str,
@@ -941,16 +977,16 @@ pub(crate) fn re_resolve_all_regexes(
     // claimed every shebang line there is.
     let mut variables = rewrite::Expanded::new(&syntax.variables);
     if let Some(raw) = syntax.first_line_match.take() {
-        match re_resolve_regex(&raw, &mut variables, validated) {
+        match re_resolve_regex(&raw, Backrefs::Own, &mut variables, validated) {
             Ok(regex) => syntax.first_line_match = Some(regex),
             Err(err) => {
                 warnings.insert(left_out("its first_line_match", &err));
             }
         }
     }
-    let mut again = |regex: &mut Regex| {
+    let mut again = |regex: &mut Regex, backrefs: Backrefs| {
         if let Some(raw) = regex.as_written().map(Box::<str>::from) {
-            let made = re_resolve_regex(&raw, &mut variables, validated)?;
+            let made = re_resolve_regex(&raw, backrefs, &mut variables, validated)?;
             *regex = Regex::with_written(made, Some(raw));
         }
         Ok(())
@@ -962,8 +998,14 @@ pub(crate) fn re_resolve_all_regexes(
             let Pattern::Match(rule) = pattern else {
                 return true;
             };
-            let made = again(&mut rule.regex).and_then(|()| match &mut rule.operation {
-                MatchOperation::Embed { escape, .. } => again(&mut escape.escape_regex),
+            let backrefs = match rule.has_captures {
+                true => Backrefs::Filled,
+                false => Backrefs::Own,
+            };
+            let made = again(&mut rule.regex, backrefs).and_then(|()| match &mut rule.operation {
+                MatchOperation::Embed { escape, .. } => {
+                    again(&mut escape.escape_regex, Backrefs::Filled)
+                }
                 _ => Ok(()),
             });
             if let Err(err) = &made {
@@ -1071,11 +1113,11 @@ mod tests {
     #[test]
     fn a_pattern_is_compiled_once_and_a_bad_one_is_refused_every_time() {
         let mut validated = HashSet::new();
-        assert!(validate_once("ab+", &mut validated).is_ok());
+        assert!(validate_once("ab+", Backrefs::Own, &mut validated).is_ok());
         assert!(validated.contains("ab+"));
-        assert!(validate_once("ab+", &mut validated).is_ok());
+        assert!(validate_once("ab+", Backrefs::Own, &mut validated).is_ok());
         for _ in 0..2 {
-            assert!(validate_once("a(b", &mut validated).is_err());
+            assert!(validate_once("a(b", Backrefs::Own, &mut validated).is_err());
         }
         assert_eq!(validated.len(), 1);
     }

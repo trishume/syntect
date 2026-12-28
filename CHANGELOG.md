@@ -76,6 +76,7 @@
 - The trigger of a version 1 `pop: N` with a `push` keeps the `meta_content_scope` it is in, and a version 1 escape in a file's `main` the file's scope
 - The `extensions` of an `X.sublime-settings` beside the definitions claim files for `X` before any `file_extensions`: `.h` is C++
 - A capture's number may be in quotes; `[[:space:]]`, `[[:blank:]]`, `[[:word:]]`, `[[:cntrl:]]` and `[[:punct:]]` match past ASCII on fancy-regex, and `$` in a `first_line_match` before the newline
+- A backreference to a group the pattern does not have, in a rule that is not a `pop` or an `escape`, is a mistake found on loading; every line that reached the rule failed with an error
 - A mistake Sublime Text refuses a definition for costs only the rule it is in, with a warning in `SyntaxSet::warnings` or from the new `SyntaxDefinition::load_with_warnings`: a pattern that does not compile, which `load_from_str` still refuses, a context, variable or branch point there is not, an empty `meta_scope` or context, a `clear_scopes` of nothing, an `embed` with no `escape`, an item that is no rule, a child of another version than its parent
 - `syntest` runs the scope assertions of a file with options in its header, such as `reindent`, rather than skipping it
 - A panic inside `with_scope_repo` no longer makes every later use of a scope panic
