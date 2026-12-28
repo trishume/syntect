@@ -3124,6 +3124,19 @@ contexts:
         }
     }
 
+    /// In an embed the scope of the guest is outside the `meta_scope` of its
+    /// `main`, as in a file of its own, and stays on a match that leaves it.
+    #[test]
+    fn an_embedded_main_has_the_scope_of_its_syntax_outermost() {
+        let host = "%YAML 1.2\n---\nname: Outside\nscope: source.outside\nversion: 2\ncontexts:\n  main:\n    - match: a\n      embed: scope:source.inside\n      escape: y\n";
+        let guest = "%YAML 1.2\n---\nname: Inside\nscope: source.inside\nversion: 2\ncontexts:\n  main:\n    - meta_scope: meta.inside\n    - match: r\n      set: main\n    - match: w\n      scope: keyword.leave\n      pop: 1\n";
+        let seen = columns(&set_of(&[host, guest]), "Outside", "axrxwxy\n");
+        assert_eq!(seen[1], "source.outside source.inside meta.inside");
+        assert_eq!(seen[3], seen[1]);
+        assert_eq!(seen[4], format!("{} keyword.leave", seen[1]));
+        assert_eq!(seen[5], "source.outside");
+    }
+
     /// Every definition of `testdata/sublime_probes/answers.json` against what
     /// Sublime Text 4214 made of it: each way in and out of a context, one of
     /// another syntax included, in both versions and in each mixed with the

@@ -422,7 +422,7 @@ struct EscapeEntry {
     /// when a `pop: N` took it off before the embed went on — the escape's own
     /// text still wears its meta scopes. `None` when it is still on the stack,
     /// which is where the escape finds it anyway.
-    holder: Option<(ContextId, usize)>,
+    holder: Option<(ContextId, FileScope)>,
 }
 
 /// Snapshot of parser state at a branch point, used for backtracking.
@@ -527,52 +527,50 @@ struct StateLevel {
     context: ContextId,
     prototypes: Vec<ContextId>,
     captures: Option<(Region, String)>,
-    /// How many of this frame's `meta_content_scope` atoms
-    /// were never pushed, because the context under it is a v2 `embed_scope`
-    /// wrapper and the host's `embed_scope` *replaces* the embedded syntax's
-    /// own scope.
-    ///
-    /// It has to be remembered rather than worked out later. "The frame below
-    /// me has `embed_scope_replaces`" is only the same question at the moment
-    /// of the push: a context that arrives on top of a wrapper later — pushed
-    /// by a rule of the guest's, not by the embed — did push its own scope,
-    /// and asking the stack cannot tell the two apart. Guessing it cost Python
-    /// 46 → 98 failing assertions.
-    ///
-    /// A *count*, and almost always 0 or 1, because what `embed_scope`
-    /// replaces is the embedded syntax's own `scope:` — the file scope
-    /// `add_initial_contexts` puts at the front of `main`'s
-    /// `meta_content_scope` — and nothing else that context happens to carry.
-    /// See `mcs_replaced_by_embed_scope`.
-    mcs_skipped: usize,
+    /// Remembered rather than worked out later: whether an embed was open, and
+    /// over what this frame went, is only known when it is pushed.
+    file_scope: FileScope,
 }
 
-/// How many of a context's `meta_content_scope` atoms a v2
-/// `embed_scope` stands in for.
-///
-/// Version 2 says `embed_scope` *replaces* the embedded syntax's scope. That
-/// scope is one atom, and it is on the stack because `add_initial_contexts`
-/// inserts it at the front of `main`'s `meta_content_scope`. So an embed that
-/// enters `main` replaces exactly that atom — and an embed that names a
-/// *context* of the guest instead (`embed: scope:source.toml…#toml`) replaces
-/// nothing, because that context's `meta_content_scope` is the guest's own
-/// (`meta.mapping.toml`) and has nothing to do with the file scope.
-///
-/// Skipping the whole `meta_content_scope` on `embed_scope_replaces` alone was
-/// Python's PEP 723 block: TOML's `toml` context lost `meta.mapping.toml`, and
-/// then `table-key-accessor`'s `clear_scopes: 1` took `source.toml.embedded.python`
-/// off instead — the atom every assertion in the block is about.
-fn mcs_replaced_by_embed_scope(
-    replaces: bool,
-    context_id: &ContextId,
-    context: &Context,
-    syntax_set: &SyntaxSet,
-) -> usize {
-    if !replaces {
-        return 0;
+/// Where a frame holds the scope of its syntax, which `add_initial_contexts`
+/// puts at the front of `main`'s `meta_content_scope`.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+enum FileScope {
+    /// With the `meta_content_scope`, or the context is not a `main`.
+    Content,
+    /// Before the `meta_scope`, and like it on a match that leaves the context:
+    /// so for what is embedded, and for its `main` entered again by name.
+    First(Scope),
+    /// Nowhere: the `embed_scope` of a version 2 host stands for it.
+    Replaced,
+}
+
+impl StateLevel {
+    fn meta_scope<'a>(&self, context: &'a Context) -> impl Iterator<Item = Scope> + 'a {
+        self.file_scope.meta_scope(context)
     }
-    let scope = syntax_set.syntaxes()[context_id.syntax_index()].scope;
-    usize::from(context.meta_content_scope.first() == Some(&scope))
+
+    fn meta_content_scope<'a>(&self, context: &'a Context) -> &'a [Scope] {
+        self.file_scope.meta_content_scope(context)
+    }
+}
+
+impl FileScope {
+    fn meta_scope(self, context: &Context) -> impl Iterator<Item = Scope> + '_ {
+        let first = match self {
+            FileScope::First(scope) => Some(scope),
+            FileScope::Content | FileScope::Replaced => None,
+        };
+        first.into_iter().chain(context.meta_scope.iter().copied())
+    }
+
+    fn meta_content_scope(self, context: &Context) -> &[Scope] {
+        match (self, context.meta_content_scope.as_slice()) {
+            (FileScope::Replaced, [_, own @ ..]) => own,
+            (FileScope::First(scope), [first, own @ ..]) if *first == scope => own,
+            (_, all) => all,
+        }
+    }
 }
 
 /// What a context entered by this match keeps of it: its groups, if the context
@@ -1333,7 +1331,7 @@ impl ParseState {
         let (stack, lazy_contexts_error) = match syntax.start_context() {
             Ok(Some(start)) => {
                 let start_state = StateLevel {
-                    mcs_skipped: 0,
+                    file_scope: FileScope::Content,
                     context: start,
                     prototypes: Vec::new(),
                     captures: None,
@@ -3249,14 +3247,13 @@ impl ParseState {
             trigger_line,
             syntax_set,
         )?;
+        let file_scope = self.file_scope(&context_id, context, None, false, syntax_set)?;
 
         self.stack.push(StateLevel {
             context: context_id,
             prototypes: proto_ids,
             captures,
-            // A branch alternative is pushed on its own, never as the guest of
-            // an embed, and `handle_fail` pushes its `meta_content_scope`.
-            mcs_skipped: 0,
+            file_scope,
         });
 
         if is_cross_line {
@@ -3552,11 +3549,7 @@ impl ParseState {
         let mut atoms = 0usize;
         for level in self.stack.iter().rev().take(self.poppable(pop_count)) {
             let ctx = syntax_set.get_context(&level.context)?;
-            atoms += ctx
-                .meta_content_scope
-                .len()
-                .saturating_sub(level.mcs_skipped)
-                + ctx.meta_scope.len();
+            atoms += level.meta_content_scope(ctx).len() + level.meta_scope(ctx).count();
             if ctx.clear_scopes.is_some() {
                 if atoms > 0 {
                     ops.push((index, ScopeStackOp::Pop(std::mem::take(&mut atoms))));
@@ -3593,14 +3586,15 @@ impl ParseState {
         let stack_len = self.stack.len();
         for depth in 1..self.poppable(count) {
             let level_idx = stack_len - 1 - depth;
-            let ctx = syntax_set.get_context(&self.stack[level_idx].context)?;
-            let skipped = self.stack[level_idx].mcs_skipped;
-            let atoms = ctx.meta_content_scope.len().saturating_sub(skipped);
-            if atoms > 0 {
-                ops.push((index, ScopeStackOp::Pop(atoms)));
-            }
-            if !ctx.meta_scope.is_empty() {
-                ops.push((index, ScopeStackOp::Pop(ctx.meta_scope.len())));
+            let level = &self.stack[level_idx];
+            let ctx = syntax_set.get_context(&level.context)?;
+            for atoms in [
+                level.meta_content_scope(ctx).len(),
+                level.meta_scope(ctx).count(),
+            ] {
+                if atoms > 0 {
+                    ops.push((index, ScopeStackOp::Pop(atoms)));
+                }
             }
             if ctx.clear_scopes.is_some() {
                 ops.push((index, ScopeStackOp::Restore));
@@ -3632,6 +3626,60 @@ impl ParseState {
         Ok(&scopes[scopes.len().saturating_sub(atoms)..])
     }
 
+    /// Where a context entered over `under` holds the scope of its syntax. An
+    /// embed that names a *context* of the guest has no scope to replace: what
+    /// that context starts with is its own.
+    fn file_scope(
+        &self,
+        id: &ContextId,
+        context: &Context,
+        under: Option<&Context>,
+        is_embed: bool,
+        syntax_set: &SyntaxSet,
+    ) -> Result<FileScope, ParsingError> {
+        if is_embed {
+            let scope = syntax_set.syntaxes()[id.syntax_index()].scope;
+            Ok(match context.meta_content_scope.first() {
+                Some(first) if *first == scope => {
+                    match under.is_some_and(|under| under.embed_scope_replaces) {
+                        true => FileScope::Replaced,
+                        false => FileScope::First(scope),
+                    }
+                }
+                _ => FileScope::Content,
+            })
+        } else if !self.escape_stack.is_empty() && self.scoped_main(id, syntax_set)?.is_some() {
+            let scope = syntax_set.syntaxes()[id.syntax_index()].scope;
+            Ok(FileScope::First(scope))
+        } else {
+            Ok(FileScope::Content)
+        }
+    }
+
+    /// Whether one of these is a `main` that only its frame says has the scope
+    /// of its syntax; see `file_scope`.
+    fn brings_file_scope(
+        &self,
+        entered: &[ContextReference],
+        syntax_set: &SyntaxSet,
+    ) -> Result<bool, ParsingError> {
+        if self.escape_stack.is_empty() {
+            return Ok(false);
+        }
+        for reference in entered {
+            if self.scoped_main(&reference.id()?, syntax_set)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn file_scope_on_top(&self) -> FileScope {
+        self.stack
+            .last()
+            .map_or(FileScope::Content, |level| level.file_scope)
+    }
+
     /// The meta scopes the context on top shows, bottom first. Those of a
     /// file's `main` are the file level's, after the scope of the file.
     fn metas_on_top(&self, syntax_set: &SyntaxSet) -> Result<Vec<Scope>, ParsingError> {
@@ -3649,7 +3697,7 @@ impl ParseState {
                 .collect());
         }
         let context = syntax_set.get_context(&top.context)?;
-        let content = context.meta_content_scope.iter().skip(top.mcs_skipped);
+        let content = top.meta_content_scope(context);
         Ok(context.meta_scope.iter().chain(content).copied().collect())
     }
 
@@ -3684,6 +3732,7 @@ impl ParseState {
         ops: &mut Vec<(usize, ScopeStackOp)>,
     ) -> Result<(), ParsingError> {
         let file_level = self.file_level_meta_content(syntax_set)?;
+        let is_embed = matches!(match_op, MatchOperation::Embed { .. });
         let (is_set, context_refs, set_pop_count, push_pop_count) = match match_op {
             MatchOperation::Set {
                 ctx_refs,
@@ -3692,6 +3741,16 @@ impl ParseState {
             MatchOperation::Push {
                 ctx_refs,
                 pop_count,
+            }
+            | MatchOperation::Embed {
+                contexts: ctx_refs,
+                pop_count,
+                ..
+            }
+            | MatchOperation::Branch {
+                alternatives: ctx_refs,
+                pop_count,
+                ..
             } => (false, ctx_refs, 1, *pop_count),
             _ => return Ok(()),
         };
@@ -3711,8 +3770,9 @@ impl ParseState {
                 &many
             }
         };
-        let skipped = self.stack.last().map_or(0, |level| level.mcs_skipped);
-        let cur_mcs = cur_context.meta_content_scope.get(skipped..).unwrap_or(&[]);
+        let held = self.file_scope_on_top();
+        let cur_mcs = held.meta_content_scope(cur_context);
+        let cur_meta = held.meta_scope(cur_context).count();
         // The popped frames' `meta_scope` atoms a lookahead keeps off its trigger.
         let mut hidden = 0;
         for level in self.stack.iter().rev().take(self.poppable(push_pop_count)) {
@@ -3744,6 +3804,7 @@ impl ParseState {
         }
         let (cleared, kept) = trigger_ops(targets, bare, None);
 
+        let brings_file_scope = self.brings_file_scope(context_refs, syntax_set)?;
         // Nothing to undo and nothing to add: the trigger's meta scopes are the
         // targets' own, and they stay.
         let settled = cleared.is_none()
@@ -3751,11 +3812,12 @@ impl ParseState {
             && targets
                 .iter()
                 .all(|ctx| ctx.clear_scopes.is_none() && ctx.meta_content_scope.is_empty())
+            && !brings_file_scope
             && !(is_set
                 && (set_pop_count > 1
                     || !file_level.is_empty()
-                    || !cur_context.meta_scope.is_empty()
-                    || !cur_context.meta_content_scope.is_empty()
+                    || cur_meta > 0
+                    || !cur_mcs.is_empty()
                     || cur_context.clear_scopes.is_some()));
         if settled {
             return Ok(());
@@ -3783,8 +3845,8 @@ impl ParseState {
         if is_set {
             // The leaving context's cleared atoms go back once its `meta_scope` is
             // off and before the frames under it are unwound, whose atoms they are.
-            if !cur_context.meta_scope.is_empty() {
-                ops.push((index, ScopeStackOp::Pop(cur_context.meta_scope.len())));
+            if cur_meta > 0 {
+                ops.push((index, ScopeStackOp::Pop(cur_meta)));
             }
             if cur_context.clear_scopes.is_some() {
                 ops.push((index, ScopeStackOp::Restore));
@@ -3798,27 +3860,18 @@ impl ParseState {
                 self.unwind_frames_below_top(set_pop_count, index, syntax_set, ops)?;
             }
         }
-        let mut prev_embed_scope_replaces = false;
+        let mut under = None;
         for (r, ctx) in context_refs.iter().zip(targets) {
             if let Some(clear_amount) = ctx.clear_scopes {
                 ops.push((index, ScopeStackOp::Clear(clear_amount)));
             }
+            let held = self.file_scope(&r.id()?, ctx, under, is_embed, syntax_set)?;
             ops.extend(
-                ctx.meta_scope
-                    .iter()
-                    .map(|scope| (index, ScopeStackOp::Push(*scope))),
+                held.meta_scope(ctx)
+                    .chain(held.meta_content_scope(ctx).iter().copied())
+                    .map(|scope| (index, ScopeStackOp::Push(scope))),
             );
-            // What the previous context's `embed_scope` replaces is not pushed:
-            // see `mcs_replaced_by_embed_scope`.
-            let skipped =
-                mcs_replaced_by_embed_scope(prev_embed_scope_replaces, &r.id()?, ctx, syntax_set);
-            ops.extend(
-                ctx.meta_content_scope
-                    .iter()
-                    .skip(skipped)
-                    .map(|scope| (index, ScopeStackOp::Push(*scope))),
-            );
-            prev_embed_scope_replaces = ctx.embed_scope_replaces;
+            under = Some(*ctx);
         }
         Ok(())
     }
@@ -3837,6 +3890,7 @@ impl ParseState {
             return Ok(());
         }
         let version = self.current_syntax_version(syntax_set);
+        let is_embed = matches!(match_op, MatchOperation::Embed { .. });
         let file_level = self.file_level_meta_content(syntax_set)?;
         // println!("metas ops for {:?}, initial: {}",
         //          match_op,
@@ -3865,19 +3919,8 @@ impl ParseState {
                     return Ok(());
                 }
                 if initial {
-                    // v2: if the context immediately below the top has
-                    // embed_scope_replaces, cur_context's meta_content_scope
-                    // was never pushed, so don't generate a Pop for it.
-                    // Read from the frame, not from the stack
-                    // below it, and only what was actually pushed. See
-                    // `StateLevel::mcs_skipped`.
-                    let skipped = self
-                        .stack
-                        .last()
-                        .map(|level| level.mcs_skipped)
-                        .unwrap_or(0);
-                    let atoms = cur_context.meta_content_scope.len().saturating_sub(skipped)
-                        + file_level.len();
+                    let held = self.file_scope_on_top();
+                    let atoms = held.meta_content_scope(cur_context).len() + file_level.len();
                     if atoms > 0 {
                         ops.push((index, ScopeStackOp::Pop(atoms)));
                     }
@@ -3885,8 +3928,9 @@ impl ParseState {
                     // Top context's meta_scope comes off first (it sat
                     // immediately below the trigger text's scope on the
                     // stack).
-                    if !cur_context.meta_scope.is_empty() {
-                        ops.push((index, ScopeStackOp::Pop(cur_context.meta_scope.len())));
+                    let atoms = self.file_scope_on_top().meta_scope(cur_context).count();
+                    if atoms > 0 {
+                        ops.push((index, ScopeStackOp::Pop(atoms)));
                     }
                     for scope in file_level {
                         ops.push((index, ScopeStackOp::Push(*scope)));
@@ -3955,6 +3999,14 @@ impl ParseState {
             | MatchOperation::Set {
                 ctx_refs: ref context_refs,
                 ..
+            }
+            | MatchOperation::Embed {
+                contexts: ref context_refs,
+                ..
+            }
+            | MatchOperation::Branch {
+                alternatives: ref context_refs,
+                ..
             } => {
                 let is_set = matches!(*match_op, MatchOperation::Set { .. });
                 let set_pop_count = match *match_op {
@@ -3963,7 +4015,9 @@ impl ParseState {
                 };
                 // `pop: N + push:` is a *lookahead*: `enter_targets` says how.
                 let push_pop_count = match *match_op {
-                    MatchOperation::Push { pop_count, .. } => pop_count,
+                    MatchOperation::Push { pop_count, .. }
+                    | MatchOperation::Embed { pop_count, .. }
+                    | MatchOperation::Branch { pop_count, .. } => pop_count,
                     _ => 0,
                 };
                 // Version 1's own rules are for a `set` and for several targets
@@ -4015,8 +4069,13 @@ impl ParseState {
                             if let Some(clear_amount) = ctx.clear_scopes {
                                 ops.push((index, ScopeStackOp::Clear(clear_amount)));
                             }
-                            for scope in ctx.meta_scope.iter().chain(&ctx.meta_content_scope) {
-                                ops.push((index, ScopeStackOp::Push(*scope)));
+                            let held =
+                                self.file_scope(&r.id()?, ctx, None, is_embed, syntax_set)?;
+                            for scope in held
+                                .meta_scope(ctx)
+                                .chain(held.meta_content_scope(ctx).iter().copied())
+                            {
+                                ops.push((index, ScopeStackOp::Push(scope)));
                             }
                         }
                         return Ok(());
@@ -4025,12 +4084,14 @@ impl ParseState {
                     // `pop: N + set:` unwinds N-1 deeper contexts too, whose
                     // meta scope atoms must come off even if the immediate
                     // contexts had none.
-                    let repush = (is_set
-                        && (set_pop_count > 1
-                            || !file_level.is_empty()
-                            || !cur_context.meta_scope.is_empty()
-                            || !cur_context.meta_content_scope.is_empty()
-                            || cur_context.clear_scopes.is_some()))
+                    let held = self.file_scope_on_top();
+                    let repush = self.brings_file_scope(context_refs, syntax_set)?
+                        || (is_set
+                            && (set_pop_count > 1
+                                || !file_level.is_empty()
+                                || held.meta_scope(cur_context).next().is_some()
+                                || !held.meta_content_scope(cur_context).is_empty()
+                                || cur_context.clear_scopes.is_some()))
                         || context_refs.iter().try_fold(false, |any, r| {
                             Ok::<_, ParsingError>(
                                 any || {
@@ -4047,12 +4108,8 @@ impl ParseState {
                             .map(|r| r.resolve(syntax_set).map(|ctx| ctx.meta_scope.len()))
                             .sum::<Result<usize, _>>()?;
                         if is_set {
-                            // What a version 2 host's `embed_scope` stands in for
-                            // was never pushed. See `StateLevel::mcs_skipped`.
-                            let skipped = self.stack.last().map_or(0, |level| level.mcs_skipped);
-                            num_to_pop +=
-                                cur_context.meta_content_scope.len().saturating_sub(skipped)
-                                    + cur_context.meta_scope.len();
+                            num_to_pop += held.meta_content_scope(cur_context).len()
+                                + held.meta_scope(cur_context).count();
                         }
                         if num_to_pop > 0 {
                             ops.push((index, ScopeStackOp::Pop(num_to_pop)));
@@ -4072,75 +4129,19 @@ impl ParseState {
                                     ops.push((index, ScopeStackOp::Clear(clear_amount)));
                                 }
                             }
-                            for scope in ctx.meta_scope.iter().chain(&ctx.meta_content_scope) {
-                                ops.push((index, ScopeStackOp::Push(*scope)));
+                            let held =
+                                self.file_scope(&r.id()?, ctx, None, is_embed, syntax_set)?;
+                            for scope in held
+                                .meta_scope(ctx)
+                                .chain(held.meta_content_scope(ctx).iter().copied())
+                            {
+                                ops.push((index, ScopeStackOp::Push(scope)));
                             }
                         }
                     }
                 }
             }
-            MatchOperation::Embed {
-                ref contexts,
-                pop_count,
-                ..
-            } => {
-                // `pop: N + embed:` is a lookahead too — the
-                // reference names all three, "for `push`, `embed` and `branch`
-                // actions" — so the synthetic is a `Push` carrying the count and
-                // not a `Set`. ST, on `efZVVV` in `PopPush.sublime-syntax`:
-                // `source meta.tail.embed keyword.trigger.embed`, with neither
-                // unwound frame's `meta_scope` on the trigger.
-                let synthetic = if pop_count > 0 {
-                    MatchOperation::Push {
-                        ctx_refs: contexts.clone(),
-                        pop_count,
-                    }
-                } else {
-                    MatchOperation::Push {
-                        ctx_refs: contexts.clone(),
-                        pop_count: 0,
-                    }
-                };
-                return self.push_meta_ops(
-                    initial,
-                    index,
-                    cur_context,
-                    &synthetic,
-                    syntax_set,
-                    ops,
-                );
-            }
             MatchOperation::None | MatchOperation::Fail(_) => (),
-            MatchOperation::Branch {
-                ref alternatives,
-                pop_count,
-                ..
-            } => {
-                // Branch acts like Push for meta ops purposes, with the count
-                // when there is one (it used to become a `Set`
-                // — see the exec-time site above for what ST says). At exec time
-                // Branch is transformed into a synthetic Push before calling
-                // push_meta_ops, so this arm is a safety fallback.
-                let synthetic = if pop_count > 0 {
-                    MatchOperation::Push {
-                        ctx_refs: alternatives.clone(),
-                        pop_count,
-                    }
-                } else {
-                    MatchOperation::Push {
-                        ctx_refs: alternatives.clone(),
-                        pop_count: 0,
-                    }
-                };
-                return self.push_meta_ops(
-                    initial,
-                    index,
-                    cur_context,
-                    &synthetic,
-                    syntax_set,
-                    ops,
-                );
-            }
         }
 
         Ok(())
@@ -4208,11 +4209,16 @@ impl ParseState {
                 return Ok(None)
             }
         };
+        // In an embed its frame says so instead: see `file_scope`.
+        let scoped_main = |id| match self.escape_stack.is_empty() {
+            true => self.scoped_main(id, syntax_set),
+            false => Ok(None),
+        };
         let mut as_written = fits >= entered.len();
         let mut can_enter = Vec::new();
         for (at, reference) in entered.iter().take(fits).enumerate() {
             let instead = match reference {
-                ContextReference::Direct(id) => match self.scoped_main(id, syntax_set)? {
+                ContextReference::Direct(id) => match scoped_main(id)? {
                     None => {
                         if !as_written {
                             can_enter.push(reference.clone());
@@ -4295,7 +4301,7 @@ impl ParseState {
         syntax_set: &SyntaxSet,
     ) -> Result<bool, ParsingError> {
         // filled in by the `Embed` arm below.
-        let mut embed_holder: Option<(ContextId, usize)> = None;
+        let mut embed_holder: Option<(ContextId, FileScope)> = None;
         let (ctx_refs, old_proto_ids, is_embed) = match *operation {
             MatchOperation::Push {
                 ref ctx_refs,
@@ -4328,7 +4334,7 @@ impl ParseState {
                     // `embed:` was declared in before unwinding it: its meta
                     // scopes are on the escape, and nothing on the stack will
                     // be able to say so by then.
-                    embed_holder = self.stack.last().map(|l| (l.context, l.mcs_skipped));
+                    embed_holder = self.stack.last().map(|l| (l.context, l.file_scope));
                     self.pop_frames(pop_count);
                     // see `branch_point_is_live`. Against the
                     // length *before* the contexts go on, as it always was —
@@ -4391,12 +4397,8 @@ impl ParseState {
         // Record stack depth before pushing (for Embed escape entry)
         let stack_depth_before = self.stack.len();
 
-        // mirrors the `prev_embed_scope_replaces` walk in
-        // `push_meta_ops`, which is what decides whether a frame's
-        // `meta_content_scope` is pushed at all. The two loops have to agree,
-        // so the flag is set here from the same predicate rather than
-        // reconstructed from the stack afterwards. See `StateLevel`.
-        let mut prev_embed_scope_replaces = false;
+        // As `push_meta_ops` has it, which pushed the scopes.
+        let mut under = None;
 
         for (i, r) in ctx_refs.iter().enumerate() {
             let mut proto_ids = if i == 0 {
@@ -4419,18 +4421,13 @@ impl ParseState {
             let context_id = r.id()?;
             let context = syntax_set.get_context(&context_id)?;
             let captures = captures_for(context, &proto_ids, regions, line, syntax_set)?;
-            let mcs_skipped = mcs_replaced_by_embed_scope(
-                prev_embed_scope_replaces,
-                &context_id,
-                context,
-                syntax_set,
-            );
-            prev_embed_scope_replaces = context.embed_scope_replaces;
+            let file_scope = self.file_scope(&context_id, context, under, is_embed, syntax_set)?;
+            under = Some(context);
             self.stack.push(StateLevel {
                 context: context_id,
                 prototypes: proto_ids,
                 captures,
-                mcs_skipped,
+                file_scope,
             });
         }
 
@@ -4481,32 +4478,13 @@ impl ParseState {
             let level = &self.stack[self.stack.len() - 1];
             let ctx = syntax_set.get_context(&level.context)?;
 
-            // Pop meta_content_scope.  If the context below has
-            // embed_scope_replaces (it's a v2 embed_scope wrapper), the top
-            // context is the embedded syntax's main — whose mcs was never
-            // pushed on the way in — so skip the pop here too.  Gating this
-            // on `current_syntax_version >= 2` would be wrong: the version
-            // is read from the top context (the embedded syntax), but
-            // embed_scope_replaces is set only by the v2 host syntax.  A v2
-            // host embedding a v1 grammar (e.g. Rails HTML embedding Ruby)
-            // would otherwise Pop a scope that was never pushed, misaligning
-            // every scope below until the escape closes.
-            {
-                // the frame says how much of its
-                // `meta_content_scope` was pushed; the stack underneath cannot.
-                // See `StateLevel::mcs_skipped`.
-                let atoms = ctx
-                    .meta_content_scope
-                    .len()
-                    .saturating_sub(level.mcs_skipped);
+            for atoms in [
+                level.meta_content_scope(ctx).len(),
+                level.meta_scope(ctx).count(),
+            ] {
                 if atoms > 0 {
                     ops.push((match_start, ScopeStackOp::Pop(atoms)));
                 }
-            }
-
-            // Pop meta_scope
-            if !ctx.meta_scope.is_empty() {
-                ops.push((match_start, ScopeStackOp::Pop(ctx.meta_scope.len())));
             }
 
             // Restore cleared scopes
@@ -4537,15 +4515,14 @@ impl ParseState {
         // 32 is that half, and there the holder is off the stack already.
         let v1 = self.current_syntax_version(syntax_set) < 2;
         let holder_metas = match (v1, holder) {
-            (false, Some((context_id, mcs_skipped))) => {
+            (false, Some((context_id, held))) => {
                 let ctx = syntax_set.get_context(&context_id)?;
                 let mut pushed = 0;
-                for scope in ctx.meta_scope.iter() {
-                    ops.push((match_start, ScopeStackOp::Push(*scope)));
-                    pushed += 1;
-                }
-                for scope in ctx.meta_content_scope.iter().skip(mcs_skipped) {
-                    ops.push((match_start, ScopeStackOp::Push(*scope)));
+                for scope in held
+                    .meta_scope(ctx)
+                    .chain(held.meta_content_scope(ctx).iter().copied())
+                {
+                    ops.push((match_start, ScopeStackOp::Push(scope)));
                     pushed += 1;
                 }
                 pushed

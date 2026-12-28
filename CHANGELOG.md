@@ -42,6 +42,7 @@
 - A rule whose `branch` runs out of alternatives keeps its `pop: N`, instead of leaving its contexts open
 - As many contexts can be open as in Sublime Text, two and a half times those before; a rule past that keeps its scopes and enters what fits, instead of not matching
 - `pop: N` in an embedded syntax stops at the `embed`, which only its `escape` leaves
+- The scope of an embedded syntax is outside the `meta_scope` of its `main`, as in a file of its own, and stays on a match that pops or sets that `main`
 - An alternative taken after another of its `branch` failed can refer back to what the branch matched, where the parse of the line ended in an error, and gives that match the scopes the first one would
 - `- (b | c)` in a selector excludes both, and `- (b - c)` what has `b` without `c`; an empty member of a list, as in `comment,, string`, no longer matches everything, and a selector that names no scope is weaker than any that does
 - `captures` that took the same text nest by number, however the definition lists them
