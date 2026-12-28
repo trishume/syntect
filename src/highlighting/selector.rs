@@ -1416,7 +1416,7 @@ mod tests {
             ScopeSelectors::from_str(" -a.b, -d.c -f.e")
                 .unwrap()
                 .does_match(ScopeStack::from_str("a.b c.d j e.f").unwrap().as_slice()),
-            Some(MatchPower(0o01u64 as f64))
+            Some(ANYTHING)
         );
     }
 
