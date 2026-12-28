@@ -272,6 +272,9 @@ pub struct ParseState {
     ///
     /// This is #664 against issue #631, taken without the rest of its stack.
     skipped_branches: Vec<(usize, String)>,
+    /// The readings of this line that a `fail` ended, by where they start.
+    /// See [`FailedReading`].
+    failed_readings: HashMap<usize, Vec<FailedReading>>,
     /// While a cross-line `fail` is replaying a buffered
     /// line, the line that line actually *is*.
     ///
@@ -374,6 +377,35 @@ struct LineWalk {
     res: Vec<(usize, ScopeStackOp)>,
     /// The caller's `skipped_branches`, given back when the line is done.
     outer_skipped: Vec<(usize, String)>,
+    /// And its `failed_readings`, which are of its own line.
+    outer_failed: HashMap<usize, Vec<FailedReading>>,
+}
+
+/// Alternatives of a branch that failed on the line they were opened on.
+///
+/// While an alternative is on the stack nothing below it is read, so the same
+/// branch at the same byte fails the same way whatever it is inside of. Without
+/// this, nested branches read what is in them once for each reading of what
+/// they are in: a time that doubles with every level.
+#[derive(Debug, Clone, Eq, PartialEq)]
+struct FailedReading {
+    alternatives: Vec<ContextReference>,
+    /// How many of them have failed.
+    failed: usize,
+    /// `LineWalk::non_consuming_actions` as the last of them left it.
+    actions: (usize, usize),
+    around: Surroundings,
+}
+
+/// What a branch's alternatives can tell of where they are read.
+#[derive(Debug, Clone, Eq, PartialEq)]
+struct Surroundings {
+    name: String,
+    escapes: Vec<Regex>,
+    /// The frames below whose `with_prototype` is in force.
+    prototypes: Vec<StateLevel>,
+    /// The branch points a `fail` could go back to instead, each name once.
+    outer: Vec<String>,
 }
 
 /// A resolved escape pattern from an `embed` operation, stored on the escape stack.
@@ -555,6 +587,35 @@ fn mcs_replaced_by_embed_scope(
 fn branch_point_is_live(bp: &BranchPoint, stack_len: usize) -> bool {
     // A pop count past the bottom stops at the root frame.
     stack_len > bp.stack_depth.saturating_sub(bp.pop_count).max(1)
+}
+
+impl BranchPoint {
+    /// `outer` are the branch points opened before this one.
+    fn surroundings(&self, outer: &[BranchPoint]) -> Surroundings {
+        let below = &self.stack_snapshot[..self.stack_depth.saturating_sub(self.pop_count)];
+        let depth = below.len();
+        let mut starts = self.proto_starts_snapshot.iter().rev();
+        let from = starts.find(|start| **start <= depth).copied().unwrap_or(0);
+        let mut names: Vec<String> = outer.iter().map(|bp| bp.name.clone()).collect();
+        names.sort_unstable();
+        names.dedup();
+        let is_kept = |entry: &&EscapeEntry| entry.stack_depth <= depth;
+        Surroundings {
+            name: self.name.clone(),
+            escapes: self
+                .escape_stack_snapshot
+                .iter()
+                .filter(is_kept)
+                .map(|entry| entry.regex.clone())
+                .collect(),
+            prototypes: below[from..]
+                .iter()
+                .filter(|level| !level.prototypes.is_empty())
+                .cloned()
+                .collect(),
+            outer: names,
+        }
+    }
 }
 
 /// Which line a cross-line replay is currently re-reading.
@@ -1273,6 +1334,7 @@ impl ParseState {
             pending_lines: Vec::new(),
             zero_width_escape_fires: HashMap::new(),
             skipped_branches: Vec::new(),
+            failed_readings: HashMap::new(),
             replay_line: None,
             replay_pending: None,
             flushed_ops: Vec::new(),
@@ -1677,6 +1739,7 @@ impl ParseState {
             line_number: _,
             // Reset at the start of every line.
             zero_width_escape_fires: _,
+            failed_readings: _,
             replays: _,
             // Told apart by branch points only.
             reading: _,
@@ -1801,6 +1864,7 @@ impl ParseState {
         // of a shorter one. See `skipped_branches`.
         let outer_skipped = std::mem::take(&mut self.skipped_branches);
         self.skipped_branches.extend(skip);
+        let outer_failed = std::mem::take(&mut self.failed_readings);
 
         self.readings += 1;
         let walk = LineWalk {
@@ -1815,6 +1879,7 @@ impl ParseState {
             non_consuming_actions: (start_at, 0),
             res,
             outer_skipped,
+            outer_failed,
         };
         self.finish_line(line, syntax_set, walk, budget)
     }
@@ -1883,6 +1948,7 @@ impl ParseState {
 
         // See `outer_skipped` in `parse_line_inner_from`.
         self.skipped_branches = walk.outer_skipped;
+        self.failed_readings = walk.outer_failed;
 
         self.scratch.ops = walk.res.len();
         Ok(walk.res)
@@ -2047,6 +2113,7 @@ impl ParseState {
                     start,
                     non_consuming_push_at,
                     ops,
+                    non_consuming_actions,
                     budget,
                 );
             }
@@ -2174,6 +2241,7 @@ impl ParseState {
                 start,
                 non_consuming_push_at,
                 ops,
+                non_consuming_actions,
                 budget,
             )?;
 
@@ -2633,6 +2701,7 @@ impl ParseState {
         start: &mut usize,
         non_consuming_push_at: &mut (usize, usize, usize),
         ops: &mut Vec<(usize, ScopeStackOp)>,
+        non_consuming_actions: &mut (usize, usize),
         budget: &mut TokenBudget<'_>,
     ) -> Result<bool, ParsingError> {
         let (match_start, match_end) = reg_match.regions.pos(0).unwrap();
@@ -2668,6 +2737,7 @@ impl ParseState {
                     non_consuming_push_at,
                     ops,
                     syntax_set,
+                    non_consuming_actions,
                     budget,
                 );
             }
@@ -2781,7 +2851,84 @@ impl ParseState {
             op_to_use,
             pat.with_prototype.as_deref(),
             syntax_set,
-        )
+        )?;
+        if is_branch {
+            if let Some((failed, actions)) = self.known_to_fail() {
+                // As if they had been read again, to the same end.
+                *non_consuming_actions = actions;
+                let opened = self.branch_points.last_mut().expect("just opened");
+                opened.next_alternative = failed;
+                let name = opened.name.clone();
+                return self.handle_fail(
+                    &name,
+                    line,
+                    start,
+                    non_consuming_push_at,
+                    ops,
+                    syntax_set,
+                    non_consuming_actions,
+                    budget,
+                );
+            }
+        }
+        Ok(true)
+    }
+
+    /// How many alternatives of the branch just opened have failed here before,
+    /// and `FailedReading::actions`.
+    fn known_to_fail(&self) -> Option<(usize, (usize, usize))> {
+        let (opened, outer) = self.branch_points.split_last()?;
+        let readings = self.failed_readings.get(&opened.match_start)?;
+        let around = opened.surroundings(outer);
+        let is_it = |reading: &&FailedReading| {
+            reading.around == around && reading.alternatives == opened.alternatives
+        };
+        readings
+            .iter()
+            .find(is_it)
+            .map(|reading| (reading.failed, reading.actions))
+    }
+
+    /// Remember that the alternative the branch point is on failed.
+    fn remember_failed(
+        &mut self,
+        bp_index: usize,
+        syntax_set: &SyntaxSet,
+        at: usize,
+        actions: (usize, usize),
+    ) -> Result<(), ParsingError> {
+        let (outer, rest) = self.branch_points.split_at(bp_index);
+        let bp = &rest[0];
+        // One that read nothing is a step of what may be a loop, and those are
+        // counted: see `NON_CONSUMING_ACTION_LIMIT`.
+        if at == bp.match_start {
+            return Ok(());
+        }
+        // One that reads what its trigger captured, or has rules put into it, is
+        // told more than where it is.
+        let first = syntax_set.get_context(&bp.alternatives[0].id()?)?;
+        if first.uses_backrefs || bp.with_prototype.is_some() {
+            return Ok(());
+        }
+        let around = bp.surroundings(outer);
+        let readings = self.failed_readings.entry(bp.match_start).or_default();
+        let is_it = |reading: &&mut FailedReading| {
+            reading.around == around && reading.alternatives == bp.alternatives
+        };
+        match readings.iter_mut().find(is_it) {
+            Some(reading) if reading.failed >= bp.next_alternative => {}
+            Some(reading) => {
+                reading.failed = bp.next_alternative;
+                reading.actions = actions;
+            }
+            None => readings.push(FailedReading {
+                alternatives: bp.alternatives.clone(),
+                failed: bp.next_alternative,
+                actions,
+                around,
+            }),
+        }
+        Ok(())
     }
 
     /// Whether a `fail` naming this branch point has anywhere to rewind to.
@@ -2808,6 +2955,7 @@ impl ParseState {
         non_consuming_push_at: &mut (usize, usize, usize),
         ops: &mut Vec<(usize, ScopeStackOp)>,
         syntax_set: &SyntaxSet,
+        non_consuming_actions: &mut (usize, usize),
         budget: &mut TokenBudget<'_>,
     ) -> Result<bool, ParsingError> {
         // Find the branch point by name (most recent first), skipping
@@ -2866,7 +3014,11 @@ impl ParseState {
                 return Ok(false);
             }
             self.replays += 1;
+        } else {
+            self.remember_failed(bp_index, syntax_set, *start, *non_consuming_actions)?;
         }
+        // What was opened inside the reading given up on went with it.
+        self.branch_points.truncate(bp_index + 1);
         let bp = &self.branch_points[bp_index];
 
         // Check if there are more alternatives
@@ -6887,6 +7039,70 @@ contexts:
             "Should NOT contain keyword.declaration scope, got: {:?}",
             states
         );
+    }
+
+    /// Each level is a group until its `=>` says it was a list of parameters,
+    /// and is then read again, with all of those in it.
+    #[test]
+    fn nested_branches_are_read_a_few_times_and_not_twice_a_level() {
+        const NESTED: &str = "name: N
+scope: source.n
+contexts:
+  main:
+    - match: (?=\\()
+      branch_point: arrow
+      branch: [group, params]
+    - match: \\w
+      scope: word.n
+    - match: \\)
+      pop: 1
+  group:
+    - match: \\(
+      set: [after-group, group-body]
+  after-group:
+    - match: (?==>)
+      fail: arrow
+    - match: ''
+      pop: 1
+  group-body:
+    - meta_scope: meta.group.n
+    - include: main
+  params:
+    - match: \\(
+      set: params-body
+  params-body:
+    - meta_scope: meta.params.n
+    - include: main
+";
+        let ss = link(SyntaxDefinition::load_from_str(NESTED, None).unwrap());
+        let read = |line: &str| {
+            let mut state = ParseState::new(&ss.syntaxes()[0]);
+            let read = state.parse_line_with_limit(line, &ss, std::num::NonZeroUsize::new(20_000));
+            stack_states(
+                read.expect("no reading for each choice of the outer ones")
+                    .ops,
+            )
+        };
+        let levels = 40;
+        let states = read(&format!(
+            "{}a{}\n",
+            "(".repeat(levels),
+            ")=>".repeat(levels)
+        ));
+        let deepest = states
+            .iter()
+            .map(|state| state.matches("meta.params.n").count())
+            .max();
+        assert_eq!(deepest, Some(levels), "all of them have an arrow");
+        assert!(!states.iter().any(|state| state.contains("meta.group.n")));
+
+        // What failed at one place is no answer for another.
+        let states = read("((a)(b)=>)=> (c)\n");
+        let any = |is_in_params: bool| {
+            let mut groups = states.iter().filter(|state| state.contains("meta.group.n"));
+            groups.any(|state| state.contains("meta.params.n") == is_in_params)
+        };
+        assert!(any(true) && any(false), "{states:?}");
     }
 
     #[test]
