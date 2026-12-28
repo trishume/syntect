@@ -165,6 +165,7 @@
 - Building the parser with no regex engine fails with an error naming the engines ([#291], [#710])
 - Add a third regex engine, `regex-ferroni`, and `default-ferroni`, the default set with it: [Ferroni](https://crates.io/crates/ferroni), Oniguruma ported to Rust, given Oniguruma's own syntax; it reads the same scope operations as Oniguruma on every file of the test corpus
 - Add `ignore_bad_patterns` on `ParseState`, `HighlightLines` and `ClassedHTMLGenerator`: a pattern the regex engine cannot compile matches nothing, and the line's `warnings` name it, instead of the line failing ([#564])
+- `css_for_theme_with_class_style` skips empty selectors, so a theme scope with a trailing comma no longer produces an invalid CSS rule [#738]
 
 ### Dependencies
 
@@ -330,6 +331,7 @@
 [#730]: https://github.com/trishume/syntect/pull/730
 [#731]: https://github.com/trishume/syntect/pull/731
 [#735]: https://github.com/trishume/syntect/pull/735
+[#738]: https://github.com/trishume/syntect/pull/738
 
 ## [Version 5.2.0](https://github.com/trishume/syntect/compare/v5.1.0...v5.2.0) (2024-02-07)
 

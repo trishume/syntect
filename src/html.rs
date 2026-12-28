@@ -833,6 +833,41 @@ fn main() {
         assert!(!css.contains(".c++"));
         assert!(css.contains(".c\\2b \\2b "));
     }
+
+    #[test]
+    fn test_css_for_theme_skips_empty_selectors() {
+        use crate::highlighting::{ScopeSelectors, StyleModifier, ThemeItem};
+        use std::str::FromStr;
+
+        let item = |scope: &str, foreground: Color| ThemeItem {
+            scope: ScopeSelectors::from_str(scope).unwrap(),
+            style: StyleModifier {
+                foreground: Some(foreground),
+                background: None,
+                font_style: None,
+            },
+            selection_foreground: None,
+        };
+        let theme = Theme {
+            scopes: vec![
+                item("keyword", Color::BLACK),
+                // a trailing comma leaves an empty selector behind
+                item("comment, ", Color::WHITE),
+                item("", Color::WHITE),
+                item("string", Color::BLACK),
+            ],
+            ..Theme::default()
+        };
+
+        let css = css_for_theme_with_class_style(&theme, ClassStyle::Spaced);
+        let rules = css.split_once(".code {\n}\n\n").unwrap().1;
+        assert_eq!(
+            rules,
+            ".keyword {\n color: #000000;\n}\n\
+             .comment {\n color: #ffffff;\n}\n\
+             .string {\n color: #000000;\n}\n"
+        );
+    }
 }
 
 #[cfg(all(test, feature = "yaml-load"))]
