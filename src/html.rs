@@ -178,14 +178,24 @@ pub fn css_for_theme_with_class_style(theme: &Theme, style: ClassStyle) -> Resul
     css.push_str("}\n\n");
 
     for i in &theme.scopes {
+        let rule_start = css.len();
         for scope_selector in &i.scope.selectors {
             let scopes = scope_selector.extract_scopes();
+            if scopes.is_empty() {
+                // An empty selector (e.g. from a trailing comma in the theme's
+                // scope list) has no class to target, skip it.
+                continue;
+            }
             for k in &scopes {
                 scope_to_selector(&mut css, *k, style);
                 css.push(' '); // join multiple scopes
             }
             css.pop(); // remove trailing space
             css.push_str(", "); // join multiple selectors
+        }
+        if css.len() == rule_start {
+            // No selector was written, so there is nothing to attach the style to
+            continue;
         }
         let len = css.len();
         css.truncate(len - 2); // remove trailing ", "
@@ -750,5 +760,39 @@ fn main() {
         let css = css_for_theme_with_class_style(theme, ClassStyle::Spaced).unwrap();
         assert!(!css.contains(".c++"));
         assert!(css.contains(".c\\2b \\2b "));
+    }
+
+    #[test]
+    fn test_css_for_theme_skips_empty_selectors() {
+        use crate::highlighting::{ScopeSelectors, StyleModifier, ThemeItem};
+        use std::str::FromStr;
+
+        let item = |scope: &str, foreground: Color| ThemeItem {
+            scope: ScopeSelectors::from_str(scope).unwrap(),
+            style: StyleModifier {
+                foreground: Some(foreground),
+                background: None,
+                font_style: None,
+            },
+        };
+        let theme = Theme {
+            scopes: vec![
+                item("keyword", Color::BLACK),
+                // a trailing comma leaves an empty selector behind
+                item("comment, ", Color::WHITE),
+                item("", Color::WHITE),
+                item("string", Color::BLACK),
+            ],
+            ..Theme::default()
+        };
+
+        let css = css_for_theme_with_class_style(&theme, ClassStyle::Spaced).unwrap();
+        let rules = css.split_once(".code {\n}\n\n").unwrap().1;
+        assert_eq!(
+            rules,
+            ".keyword {\n color: #000000;\n}\n\
+             .comment {\n color: #ffffff;\n}\n\
+             .string {\n color: #000000;\n}\n"
+        );
     }
 }
