@@ -1068,10 +1068,14 @@ const REPLAY_LIMIT: usize = 256;
 
 /// Counts one zero-width action at `position`; false once the limit is passed.
 fn take_non_consuming_action(actions: &mut (usize, usize), position: usize) -> bool {
-    let (at, taken) = *actions;
-    let taken = if at == position { taken + 1 } else { 1 };
-    *actions = (position, taken);
-    taken <= NON_CONSUMING_ACTION_LIMIT
+    let (at, left) = *actions;
+    let left = if at == position {
+        left
+    } else {
+        NON_CONSUMING_ACTION_LIMIT
+    };
+    *actions = (position, left.saturating_sub(1));
+    left > 0
 }
 
 /// Moves `start` past one character, the way Sublime Text breaks a match loop.
@@ -1899,8 +1903,12 @@ impl ParseState {
             regions: Region::new(),
             // Used for detecting loops with push/pop, see long comment above.
             non_consuming_push_at: (0, 0, 0),
-            // The position and count behind `NON_CONSUMING_ACTION_LIMIT`.
-            non_consuming_actions: (start_at, 0),
+            // The position and what is left there of `NON_CONSUMING_ACTION_LIMIT`,
+            // of which entering the file's `main` is no part.
+            non_consuming_actions: (
+                start_at,
+                NON_CONSUMING_ACTION_LIMIT + usize::from(self.stack.len() == 1),
+            ),
             res,
             outer_skipped,
             outer_failed,

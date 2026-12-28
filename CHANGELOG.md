@@ -22,7 +22,7 @@
 - `ParseLineOutput::replayed` is now `Vec<(usize, Vec<(usize, ScopeStackOp)>)>`: each correction carries the line it is for [#705]
 - `MatchOperation::Push` is now `Push { ctx_refs, pop_count }`, so `pop: N` with `push:` keeps the push, as [#687] proposed [#705]
 - `ScopeSelector` gains `conjuncts`, the stacks a `&` requires [#705]
-- The non-consuming loop guard from [#706] is replaced by Sublime Text's own limit: 33 zero-width `push`, `set`, `branch` or `embed` actions at one position, then the rest of the line is left unread but for the `escape` of an `embed` [#705]
+- The non-consuming loop guard from [#706] is replaced by Sublime Text's own limit: 33 zero-width `push`, `set`, `branch` or `embed` actions at one position, without counting the entry into the file's `main`, then the rest of the line is left unread but for the `escape` of an `embed` [#705]
 - A rule naming `main` no longer repeats the file scope, and the file level holds `main`'s `meta_content_scope` [#705]
 - A `push`, `set` or `embed` of a syntax the set does not have is Plain Text, and an `include` of one is skipped, as Sublime Text does ([#248], [#449]); a built set always has a Plain Text syntax
 - A `captures:` group is coloured where it overlaps the match, a lookaround's included, rather than dropped at load ([#648])

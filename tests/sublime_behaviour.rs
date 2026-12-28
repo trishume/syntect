@@ -3137,6 +3137,20 @@ contexts:
         assert_eq!(seen[5], "source.outside");
     }
 
+    /// Opening the file's `main` is no part of a loop that reads nothing there.
+    #[test]
+    fn a_loop_goes_as_far_at_the_start_of_a_file() {
+        let set = set_of(&["%YAML 1.2\n---\nname: Loop\nscope: source.loop\nversion: 2\ncontexts:\n  main:\n    - match: '(?=a)'\n      push: c\n  c:\n    - meta_scope: meta.c\n    - match: ''\n      push: c\n"]);
+        let opened = |line| {
+            columns(&set, "Loop", line)
+                .last()
+                .unwrap()
+                .split(' ')
+                .count()
+        };
+        assert_eq!(opened("a\n"), opened("xa\n"));
+    }
+
     /// Every definition of `testdata/sublime_probes/answers.json` against what
     /// Sublime Text 4214 made of it: each way in and out of a context, one of
     /// another syntax included, in both versions and in each mixed with the
@@ -3281,7 +3295,7 @@ contexts:
     /// Each replay here opens the branch point the next one fails, for ever.
     #[test]
     fn replays_that_ask_for_replays_end() {
-        let set = set_of(&["name: L\nscope: source.l\ncontexts:\n  main:\n    - match: b\n      fail: p\n    - match: '(?=e)'\n      pop: 2\n      push: c\n  c:\n    - match: '(?=e)'\n      pop: 1\n      branch_point: p\n      branch: ['scope:source.l', c]\n"]);
+        let set = set_of(&["name: L\nscope: source.l\ncontexts:\n  main:\n    - match: '(?=e)'\n      push: l\n  l:\n    - match: b\n      fail: p\n    - match: '(?=e)'\n      pop: 2\n      push: c\n  c:\n    - match: '(?=e)'\n      pop: 1\n      branch_point: p\n      branch: [l, c]\n"]);
         let mut state = ParseState::new(set.find_syntax_by_name("L").unwrap());
         state.parse_line("e\n", &set).unwrap();
         let warnings = state.parse_line("b\n", &set).unwrap().warnings;
