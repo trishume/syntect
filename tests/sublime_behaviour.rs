@@ -289,22 +289,22 @@ contexts:
       push: holder
   holder:
     - meta_scope: meta.holder
+    - match: (?=E)
+      branch_point: BP
+      branch: [alt-one, alt-two]
+      pop: 2
+  alt-one:
+    - meta_scope: meta.alt-one
     - match: E
       scope: keyword.embed
       embed: guest
       escape: Q
-  guest:
-    - meta_scope: meta.guest
-    - match: (?=b)
-      branch_point: BP
-      branch: [alt-one, alt-two]
-      pop: 3
-  alt-one:
-    - meta_scope: meta.alt-one
-    - match: b
-      scope: keyword.b-one
     - match: F
       fail: BP
+  guest:
+    - meta_scope: meta.guest
+    - match: b
+      scope: keyword.b-one
   alt-two:
     - meta_scope: meta.alt-two
     - match: b
@@ -3073,6 +3073,46 @@ contexts:
             let seen = columns(&set, "DupScope", line);
             assert_eq!(seen[2], trigger, "the trigger of {line:?}");
             assert_eq!(seen[3], tail, "the target of {line:?}");
+        }
+    }
+
+    /// A stack deeper than Sublime Text's enters what fits. The rule still
+    /// matches, and what was not entered is not left either.
+    #[test]
+    fn a_full_stack_enters_what_fits() {
+        let deepest = 257;
+        // The last is how many `xx` pops: one is all an `embed` has to pop.
+        for (rule, each, popped) in [
+            ("push: c", 1, 2),
+            ("push: [c, c, c]", 3, 2),
+            ("embed: c\n      escape: '0'", 1, 1),
+            ("branch_point: b\n      branch: [c, d]", 1, 2),
+        ] {
+            let set = set_of(&[&format!(
+                "%YAML 1.2\n---\nname: Deep\nscope: source.deep\nversion: 2\ncontexts:\n  main:\n    - match: s\n      push: c\n  c:\n    - meta_content_scope: meta.c\n    - match: o\n      scope: keyword.o\n      {rule}\n    - match: x\n      pop: 1\n  d:\n    - match: ''\n      pop: 1\n"
+            )]);
+            let line = format!("s{} xx \n", "o".repeat(300));
+            let seen = columns(&set, "Deep", &line);
+            let depth = |column: usize| seen[column].matches("meta.c").count();
+            assert!(seen[300].ends_with("keyword.o"), "{rule}: {}", seen[300]);
+            assert_eq!(depth(301), deepest, "{rule}");
+            assert_eq!(depth(51), 1 + 50 * each, "{rule}");
+            assert_eq!(depth(304), deepest - popped, "{rule}");
+        }
+    }
+
+    /// `pop: N` in what is embedded stops at the `embed`, which only its
+    /// `escape` leaves.
+    #[test]
+    fn a_pop_does_not_leave_an_embed() {
+        for rule in ["pop: 3", "pop: 3\n      push: t", "pop: 3\n      set: t"] {
+            let set = set_of(&[&format!(
+                "%YAML 1.2\n---\nname: Stay\nscope: source.stay\nversion: 2\ncontexts:\n  main:\n    - match: o\n      push: host\n    - match: z\n      scope: keyword.main\n  host:\n    - match: a\n      embed: guest\n      escape: y\n      escape_captures:\n        0: keyword.escape\n    - match: z\n      scope: keyword.host\n  guest:\n    - match: x\n      {rule}\n  t:\n    - match: w\n      pop: 1\n"
+            )]);
+            let seen = columns(&set, "Stay", "oaxwzyz\n");
+            assert_eq!(seen[4], "source.stay", "{rule}");
+            assert_eq!(seen[5], "source.stay keyword.escape", "{rule}");
+            assert_eq!(seen[6], "source.stay keyword.host", "{rule}");
         }
     }
 

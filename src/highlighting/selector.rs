@@ -1229,7 +1229,7 @@ mod tests {
 
     #[test]
     fn empty_stack_matching_works() {
-        use crate::parsing::{MatchPower, ScopeStack};
+        use crate::parsing::ScopeStack;
         use std::str::FromStr;
         assert_eq!(
             ScopeSelector::from_str(" - a.b")

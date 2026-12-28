@@ -22,7 +22,7 @@
 - `ParseLineOutput::replayed` is now `Vec<(usize, Vec<(usize, ScopeStackOp)>)>`: each correction carries the line it is for [#705]
 - `MatchOperation::Push` is now `Push { ctx_refs, pop_count }`, so `pop: N` with `push:` keeps the push, as [#687] proposed [#705]
 - `ScopeSelector` gains `conjuncts`, the stacks a `&` requires [#705]
-- The non-consuming loop guard from [#706] is replaced by Sublime Text's own limit: 33 zero-width `push`, `set`, `branch` or `embed` actions at one position, then the rest of the line is left unread [#705]
+- The non-consuming loop guard from [#706] is replaced by Sublime Text's own limit: 33 zero-width `push`, `set`, `branch` or `embed` actions at one position, then the rest of the line is left unread but for the `escape` of an `embed` [#705]
 - A rule naming `main` no longer repeats the file scope, and the file level holds `main`'s `meta_content_scope` [#705]
 - A `push`, `set` or `embed` of a syntax the set does not have is Plain Text, and an `include` of one is skipped, as Sublime Text does ([#248], [#449]); a built set always has a Plain Text syntax
 - A `captures:` group is coloured where it overlaps the match, a lookaround's included, rather than dropped at load ([#648])
@@ -38,6 +38,9 @@
 
 ### Fixes
 
+- A rule whose `branch` runs out of alternatives keeps its `pop: N`, instead of leaving its contexts open
+- As many contexts can be open as in Sublime Text, two and a half times those before; a rule past that keeps its scopes and enters what fits, instead of not matching
+- `pop: N` in an embedded syntax stops at the `embed`, which only its `escape` leaves
 - An alternative taken after another of its `branch` failed can refer back to what the branch matched, where the parse of the line ended in an error, and gives that match the scopes the first one would
 - `- (b | c)` in a selector excludes both, and `- (b - c)` what has `b` without `c`; an empty member of a list, as in `comment,, string`, no longer matches everything, and a selector that names no scope is weaker than any that does
 - `captures` that took the same text nest by number, however the definition lists them
