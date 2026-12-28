@@ -47,7 +47,7 @@
 - `fancy-regex` searches in seek mode [#714]
 - Add `ParseState::is_equivalent_to`, which tells whether two states will parse further input identically regardless of how many lines each has consumed [#731]
 - Search for an `embed`'s `escape` once per match instead of once per token, so lines inside embedded code parse faster [#735]
-- `css_for_theme_with_class_style` skips empty selectors, so a theme scope with a trailing comma no longer produces an invalid CSS rule
+- `css_for_theme_with_class_style` skips empty selectors, so a theme scope with a trailing comma no longer produces an invalid CSS rule [#738]
 
 ### Dependencies
 
@@ -173,6 +173,7 @@
 [#730]: https://github.com/trishume/syntect/pull/730
 [#731]: https://github.com/trishume/syntect/pull/731
 [#735]: https://github.com/trishume/syntect/pull/735
+[#738]: https://github.com/trishume/syntect/pull/738
 
 ## [Version 5.2.0](https://github.com/trishume/syntect/compare/v5.1.0...v5.2.0) (2024-02-07)
 
