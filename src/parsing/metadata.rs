@@ -162,16 +162,6 @@ impl MetadataItems {
         items
     }
 
-    /// Every comment the shell variables declare, in the order Sublime Text
-    /// tries them: `line_comment` and `block_comment` are the first of each kind.
-    pub fn comments(&self) -> impl Iterator<Item = Comment<'_>> {
-        comments(|key| {
-            self.shell_variables
-                .get(key)
-                .map(|value| Some(value.as_str()))
-        })
-    }
-
     /// Fills in the comments the shell variables declare. `var` is as for `comments`.
     fn read_comments<'a>(&mut self, var: impl Fn(&str) -> Option<Option<&'a str>>) {
         let line = comments(&var).find(|comment| comment.end.is_none());
@@ -617,6 +607,17 @@ impl<'a> ScopedMetadata<'a> {
             .is_some_and(|m| m.1.items.line_comment_disables_indent)
     }
 
+    /// Every comment declared for this scope, in the order Sublime Text tries
+    /// them. Each shell variable is the best match's that has it, as in Sublime
+    /// Text: a scope that declares one comment keeps the others of its language.
+    pub fn comments(&self) -> impl Iterator<Item = Comment<'_>> {
+        comments(|key| {
+            let mut sets = self.items.iter().map(|(_, set)| &set.items.shell_variables);
+            sets.find_map(|vars| vars.get(key))
+                .map(|value| Some(value.as_str()))
+        })
+    }
+
     pub fn block_comment(&self) -> Option<(&str, &str)> {
         let idx = self
             .items
@@ -974,10 +975,14 @@ mod tests {
         assert_eq!(read.items.line_comment.as_deref(), Some("# "));
         assert_eq!(read.items.block_comment, Some(("/*".into(), "*/".into())));
         let all = |set: &MetadataSet| {
-            let comments = set.items.comments();
-            comments
-                .map(|c| format!("{}…{}", c.start, c.end.unwrap_or("")))
-                .collect::<Vec<_>>()
+            let metadata = Metadata {
+                scoped_metadata: vec![set.clone()],
+            };
+            let scoped = metadata.metadata_for_scope(&[Scope::new("source.example").unwrap()]);
+            let comments = scoped
+                .comments()
+                .map(|c| format!("{}…{}", c.start, c.end.unwrap_or("")));
+            comments.collect::<Vec<_>>()
         };
         assert_eq!(all(&read), ["/*…*/", "# …"]);
         let metadata = Metadata {
@@ -1043,6 +1048,39 @@ mod tests {
     }
 
     /// A file added to a built set speaks over what it had, not instead of it.
+    /// Asked of Sublime Text's `meta_info` with these three.
+    #[test]
+    fn the_comments_of_a_scope_are_merged_variable_by_variable() {
+        let set = |scope: &str, vars: serde_json::Value| {
+            let items = serde_json::json!({ "shellVariables": vars });
+            MetadataSet::from_raw((scope.into(), items.as_object().cloned().unwrap())).unwrap()
+        };
+        let language = serde_json::json!({ "TM_COMMENT_START": "// ", "TM_COMMENT_START_2": "/*", "TM_COMMENT_END_2": "*/" });
+        let metadata = Metadata {
+            scoped_metadata: vec![
+                set("source.pp", language),
+                set(
+                    "source.pp meta.inner",
+                    serde_json::json!({ "TM_COMMENT_START": "# " }),
+                ),
+                set(
+                    "source.pp meta.wrap",
+                    serde_json::json!({ "TM_COMMENT_START": "{/*", "TM_COMMENT_END": "*/}" }),
+                ),
+            ],
+        };
+        for (inside, expected) in [
+            ("meta.other", vec![("// ", None), ("/*", Some("*/"))]),
+            ("meta.inner", vec![("# ", None), ("/*", Some("*/"))]),
+            ("meta.wrap", vec![("{/*", Some("*/}")), ("/*", Some("*/"))]),
+        ] {
+            let scope = ["source.pp", inside].map(|name| Scope::new(name).unwrap());
+            let scoped = metadata.metadata_for_scope(&scope);
+            let read: Vec<_> = scoped.comments().map(|c| (c.start, c.end)).collect();
+            assert_eq!(read, expected, "{inside}");
+        }
+    }
+
     /// Whatever the alphabet says of the selectors: what is loaded over a set is
     /// there to change what it answers.
     #[test]

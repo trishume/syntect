@@ -41,7 +41,7 @@
 - Alternatives of a branch that failed on a line are not read again there when what holds the branch is: nested branches, as arrow functions in the defaults of one another, took twice as long with every level
 - Metadata merged into a built set answers before the set's own where both selectors match a scope equally, rather than by alphabetical order
 - A reference to a definition whose file name has a `#`, as `C#.sublime-syntax`, finds it
-- `MetadataItems::comments` gives every comment the shell variables declare, and not only the first of each kind
+- `ScopedMetadata::comments` gives every comment declared for a scope, each variable from the best match that has it as Sublime Text merges them, and not only the first of each kind
 - A CDATA section in a `.tmPreferences` or `.tmTheme` is read as its text rather than as nothing; the default metadata has the comment markers and indentation rules written that way, HTML's and XML's among them
 - A pattern was skipped on lines it matches where the literal prefilter read it more narrowly than the engine: a class with `--` or `~~` (`[+--]`), a POSIX class matching past ASCII (`[[:space:]]`), and an optional start in front of a lookaround (`(?:0x)?(?<!\w)\d+`)
 - `Regex::is_match` matches at the start of the text with every engine, as it did with Oniguruma; with the others an indentation rule such as Go's `\s*\)` was true of any line holding a `)`
