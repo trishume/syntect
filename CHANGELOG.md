@@ -38,6 +38,9 @@
 
 ### Fixes
 
+- An alternative taken after another of its `branch` failed can refer back to what the branch matched, where the parse of the line ended in an error, and gives that match the scopes the first one would
+- `captures` that took the same text nest by number, however the definition lists them
+- `pop: N` with several targets or with an `embed` keeps the `meta_content_scope` it fires from on its match in version 1 too
 - Alternatives of a branch that failed on a line are not read again there when what holds the branch is: nested branches, as arrow functions in the defaults of one another, took twice as long with every level
 - Metadata merged into a built set answers before the set's own where both selectors match a scope equally, rather than by alphabetical order
 - A reference to a definition whose file name has a `#`, as `C#.sublime-syntax`, finds it
