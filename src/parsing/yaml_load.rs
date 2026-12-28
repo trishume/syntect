@@ -173,6 +173,8 @@ __named_main:
     - include: main
 ";
 
+const DEFINITION: &str = ".sublime-syntax";
+
 impl SyntaxDefinition {
     /// In case you want to create your own SyntaxDefinition's in memory from strings.
     ///
@@ -465,26 +467,28 @@ impl SyntaxDefinition {
         with_escape: bool,
     ) -> Result<ContextReference, ParseSyntaxError> {
         if let Some(s) = y.as_str() {
-            let parts: Vec<&str> = s.split('#').collect();
-            let sub_context = if parts.len() > 1 {
-                Some(parts[1].to_owned())
-            } else {
-                None
+            // A file may have a `#` of its own, as in `C#.sublime-syntax`.
+            let file_ends = s.rfind(DEFINITION).map_or(0, |at| at + DEFINITION.len());
+            let (named, sub_context) = match s[file_ends..].split_once('#') {
+                Some((rest, sub_context)) => (&s[..file_ends + rest.len()], Some(sub_context)),
+                None => (s, None),
             };
-            if parts[0].starts_with("scope:") {
+            let sub_context =
+                sub_context.map(|sub| sub.split('#').next().unwrap_or(sub).to_owned());
+            if let Some(scope) = named.strip_prefix("scope:") {
                 Ok(ContextReference::ByScope {
-                    scope: str_to_scope(&parts[0][6..])?,
+                    scope: str_to_scope(scope)?,
                     sub_context,
                     with_escape,
                 })
-            } else if parts[0].ends_with(".sublime-syntax") {
+            } else if named.ends_with(DEFINITION) {
                 Ok(ContextReference::File {
-                    name: parts[0].to_owned(),
+                    name: named.to_owned(),
                     sub_context,
                     with_escape,
                 })
             } else {
-                Ok(ContextReference::Named(parts[0].to_owned()))
+                Ok(ContextReference::Named(named.to_owned()))
             }
         } else if let Some(v) = y.as_vec() {
             let subname = SyntaxDefinition::parse_context(v, state, contexts, namer)?;
@@ -1845,5 +1849,39 @@ mod tests {
             "warnings: {:?}",
             ss.warnings()
         );
+    }
+
+    #[test]
+    fn a_definition_with_a_hash_in_its_name_is_named_by_it() {
+        let load = |text: &str| SyntaxDefinition::load_from_str(text, None).unwrap();
+        let mut builder = crate::parsing::SyntaxSet::new().into_builder();
+        let named = |reference: &str| {
+            format!("name: By\nscope: source.by\ncontexts:\n  main:\n    - include: {reference}\n")
+        };
+        for (at, reference) in [
+            "Odd#.sublime-syntax",
+            "Packages/O/Odd#.sublime-syntax#inner",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let text = named(reference).replace("By", &format!("By{at}"));
+            builder.add(load(&text));
+        }
+        let odd = "name: Odd\nscope: source.odd\ncontexts:\n  main:\n    - match: a\n      scope: main.odd\n  inner:\n    - match: a\n      scope: inner.odd\n";
+        let folder = std::env::temp_dir().join(format!("syntect-hash-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("Packages/O")).unwrap();
+        std::fs::write(folder.join("Packages/O/Odd#.sublime-syntax"), odd).unwrap();
+        builder.add_from_folder(&folder).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        let set = builder.build();
+        for (name, scope) in [("By0", "main.odd"), ("By1", "inner.odd")] {
+            let syntax = set.find_syntax_by_name(name).unwrap();
+            let ops = crate::parsing::ParseState::new(syntax)
+                .parse_line("a\n", &set)
+                .unwrap()
+                .ops;
+            assert!(format!("{ops:?}").contains(scope), "{name}: {ops:?}");
+        }
     }
 }
