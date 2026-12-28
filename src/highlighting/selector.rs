@@ -43,6 +43,10 @@ pub struct ScopeSelectors {
     pub selectors: Vec<ScopeSelector>,
 }
 
+/// What a selector that names no scope matches with: `- comment`, or nothing at
+/// all. Below what any scope named matches with, as in Sublime Text.
+const ANYTHING: MatchPower = MatchPower(0.5);
+
 impl ScopeSelector {
     /// Checks if this selector matches a given scope stack.
     ///
@@ -59,8 +63,7 @@ impl ScopeSelector {
             return None;
         }
         let power = if self.path.is_empty() {
-            // an empty scope selector always matches with a score of 1
-            MatchPower(0o1u64 as f64)
+            ANYTHING
         } else {
             self.path.does_match(stack)?
         };
@@ -76,7 +79,7 @@ impl ScopeSelector {
         let mut best = power;
         for conjunct in self.conjuncts.iter() {
             let power = match conjunct.is_empty() {
-                true => MatchPower(0o1u64 as f64),
+                true => ANYTHING,
                 false => conjunct.does_match(stack)?,
             };
             if power > best {
@@ -204,29 +207,32 @@ impl SelectorExpr {
                 // one excluding each, because "not (b and c)" is "not b or not
                 // c" and there is nowhere else to put it.
                 let mut out = of.into_dnf();
-                for term in minus {
-                    let mut next = Vec::new();
-                    for excluded in term.into_dnf() {
-                        // A selector with conjuncts contributes one exclusion
-                        // per stack it requires.
-                        // An *empty* exclusion is kept, not dropped: `a.b - `
-                        // excludes everything and matches nothing, which is
-                        // what `does_match` reads it as and what
-                        // `empty_stack_matching_works` pins.
-                        let stacks: Vec<ScopeStack> = std::iter::once(excluded.path)
-                            .chain(excluded.conjuncts)
-                            .collect();
-                        for stack in stacks {
-                            for base in out.iter() {
-                                let mut with = base.clone();
-                                with.excludes.push(stack.clone());
-                                next.push(with);
-                            }
-                        }
+                let minus: Vec<_> = minus.into_iter().map(SelectorExpr::into_dnf).collect();
+                if minus.iter().any(Vec::is_empty) {
+                    return Vec::new();
+                }
+                for excluded in minus.into_iter().flatten() {
+                    // Not matching it is lacking one of the stacks it requires, or
+                    // having one it excludes: `a - (b - c)` matches `a b c`.
+                    // An *empty* exclusion is kept, not dropped: `a.b - `
+                    // excludes everything and matches nothing, which is
+                    // what `does_match` reads it as and what
+                    // `empty_stack_matching_works` pins.
+                    let mut ways = Vec::new();
+                    for stack in std::iter::once(excluded.path).chain(excluded.conjuncts) {
+                        let excludes = vec![stack];
+                        ways.push(ScopeSelector {
+                            excludes,
+                            ..Default::default()
+                        });
                     }
-                    if !next.is_empty() {
-                        out = next;
-                    }
+                    ways.extend(excluded.excludes.into_iter().map(|path| ScopeSelector {
+                        path,
+                        ..Default::default()
+                    }));
+                    let each = |base| ways.iter().map(move |way| (base, way));
+                    let both = out.iter().flat_map(each);
+                    out = both.map(|(base, way)| conjoin(base, way)).collect();
                 }
                 out
             }
@@ -294,6 +300,10 @@ impl<'a> Reader<'a> {
         let mut parts = vec![self.conjunction()?];
         while self.eat(',') || self.eat('|') {
             parts.push(self.conjunction()?);
+        }
+        // A comma too many is nothing between two, not a selector for everything.
+        if parts.len() > 1 {
+            parts.retain(|part| !matches!(part, SelectorExpr::Path(path) if path.is_empty()));
         }
         Ok(match parts.len() {
             1 => parts.pop().unwrap(),
@@ -542,6 +552,24 @@ impl FromStr for ScopeSelectors {
 mod tests {
     use super::*;
 
+    /// A comma too many selects nothing more: not everything, which would paint
+    /// a whole file in the colour of `comment,, string`.
+    #[test]
+    fn an_empty_member_of_a_list_selects_nothing() {
+        for list in ["comment,, string", ", comment, string", "comment, string,"] {
+            let selectors: ScopeSelectors = list.parse().unwrap();
+            for (scope, is_match) in [
+                ("comment", true),
+                ("string.quoted", true),
+                ("source", false),
+            ] {
+                let stack: ScopeStack = scope.parse().unwrap();
+                let found = selectors.does_match(stack.as_slice());
+                assert_eq!(found.is_some(), is_match, "{list:?} on {scope}");
+            }
+        }
+    }
+
     /// The index answers what asking every rule's `does_match` answers, rule
     /// by rule, ordered weakest first with a tie going to the later rule.
     #[test]
@@ -586,6 +614,12 @@ mod tests {
     /// are on a scale of its own, so what is compared is whether a selector
     /// matches, and how the selectors that match one scope rank.
     const SUBLIME_SCORES: &[(&str, &str, u64)] = &[
+        ("b", "- (b | a)", 0),
+        ("a.b b-x", "a - c -(b-x | a.b.c)", 0),
+        ("a b c", "a - (b - c)", 2),
+        ("a b", "a - (b - c)", 0),
+        ("a b", "- c", 1),
+        ("a b", "a", 2),
         ("source.c++", "(source.c | source.c++) & comment.block", 0),
         (
             "source.c++ comment.block",
@@ -1207,19 +1241,19 @@ mod tests {
             ScopeSelector::from_str("")
                 .unwrap()
                 .does_match(ScopeStack::from_str("a.b c.d j e.f").unwrap().as_slice()),
-            Some(MatchPower(0o1u64 as f64))
+            Some(ANYTHING)
         );
         assert_eq!(
             ScopeSelector::from_str("")
                 .unwrap()
                 .does_match(ScopeStack::from_str("").unwrap().as_slice()),
-            Some(MatchPower(0o1u64 as f64))
+            Some(ANYTHING)
         );
         assert_eq!(
             ScopeSelector::from_str(" - a.b")
                 .unwrap()
                 .does_match(ScopeStack::from_str("").unwrap().as_slice()),
-            Some(MatchPower(0o1u64 as f64))
+            Some(ANYTHING)
         );
         assert_eq!(
             ScopeSelector::from_str("a.b - ")
@@ -1249,7 +1283,7 @@ mod tests {
             ScopeSelector::from_str(" - g.h")
                 .unwrap()
                 .does_match(ScopeStack::from_str("a.b c.d j e.f").unwrap().as_slice()),
-            Some(MatchPower(0o1u64 as f64))
+            Some(ANYTHING)
         );
 
         assert_eq!(
@@ -1262,13 +1296,13 @@ mod tests {
             ScopeSelector::from_str("")
                 .unwrap()
                 .does_match(ScopeStack::from_str("a.b c.d j e.f").unwrap().as_slice()),
-            Some(MatchPower(0o1u64 as f64))
+            Some(ANYTHING)
         );
         assert_eq!(
             ScopeSelector::from_str(" -a.b")
                 .unwrap()
                 .does_match(ScopeStack::from_str("").unwrap().as_slice()),
-            Some(MatchPower(0o1u64 as f64))
+            Some(ANYTHING)
         );
         assert_eq!(
             ScopeSelector::from_str("a.b -")
@@ -1298,7 +1332,7 @@ mod tests {
             ScopeSelector::from_str(" -g.h")
                 .unwrap()
                 .does_match(ScopeStack::from_str("a.b c.d j e.f").unwrap().as_slice()),
-            Some(MatchPower(0o1u64 as f64))
+            Some(ANYTHING)
         );
     }
 
@@ -1316,7 +1350,7 @@ mod tests {
             ScopeSelector::from_str(" - a.b - c.d")
                 .unwrap()
                 .does_match(ScopeStack::from_str("").unwrap().as_slice()),
-            Some(MatchPower(0o1u64 as f64))
+            Some(ANYTHING)
         );
         assert_eq!(
             ScopeSelector::from_str("a.b - c.d -e.f")
@@ -1334,7 +1368,7 @@ mod tests {
             ScopeSelector::from_str(" -g.h - h.i")
                 .unwrap()
                 .does_match(ScopeStack::from_str("a.b c.d j e.f").unwrap().as_slice()),
-            Some(MatchPower(0o1u64 as f64))
+            Some(ANYTHING)
         );
         assert_eq!(
             ScopeSelector::from_str("a.b")

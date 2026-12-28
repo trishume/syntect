@@ -39,6 +39,7 @@
 ### Fixes
 
 - An alternative taken after another of its `branch` failed can refer back to what the branch matched, where the parse of the line ended in an error, and gives that match the scopes the first one would
+- `- (b | c)` in a selector excludes both, and `- (b - c)` what has `b` without `c`; an empty member of a list, as in `comment,, string`, no longer matches everything, and a selector that names no scope is weaker than any that does
 - `captures` that took the same text nest by number, however the definition lists them
 - `pop: N` with several targets or with an `embed` keeps the `meta_content_scope` it fires from on its match in version 1 too
 - Alternatives of a branch that failed on a line are not read again there when what holds the branch is: nested branches, as arrow functions in the defaults of one another, took twice as long with every level
