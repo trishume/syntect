@@ -539,15 +539,18 @@ enum FileScope {
     /// With the `meta_content_scope`, or the context is not a `main`.
     Content,
     /// Before the `meta_scope`, and like it on a match that leaves the context:
-    /// so for what is embedded, and for its `main` entered again by name.
-    First(Scope),
+    /// so for what is embedded.
+    First,
+    /// The same, for its `main` entered again by name, which has no scope of
+    /// its syntax in its `meta_content_scope`.
+    Named,
     /// Nowhere: the `embed_scope` of a version 2 host stands for it.
     Replaced,
 }
 
 impl StateLevel {
-    fn meta_scope<'a>(&self, context: &'a Context) -> impl Iterator<Item = Scope> + 'a {
-        self.file_scope.meta_scope(context)
+    fn meta_scope_len(&self, context: &Context) -> usize {
+        self.file_scope.meta_scope_len(context)
     }
 
     fn meta_content_scope<'a>(&self, context: &'a Context) -> &'a [Scope] {
@@ -556,18 +559,33 @@ impl StateLevel {
 }
 
 impl FileScope {
-    fn meta_scope(self, context: &Context) -> impl Iterator<Item = Scope> + '_ {
-        let first = match self {
-            FileScope::First(scope) => Some(scope),
-            FileScope::Content | FileScope::Replaced => None,
-        };
-        first.into_iter().chain(context.meta_scope.iter().copied())
+    fn meta_scope_len(self, context: &Context) -> usize {
+        usize::from(matches!(self, FileScope::First | FileScope::Named)) + context.meta_scope.len()
+    }
+
+    /// Puts on everything the context shows, bottom first.
+    fn push_onto(
+        self,
+        ops: &mut Vec<(usize, ScopeStackOp)>,
+        index: usize,
+        (context_id, context): (&ContextId, &Context),
+        syntax_set: &SyntaxSet,
+    ) -> usize {
+        let before = ops.len();
+        let push = |scope: &Scope| (index, ScopeStackOp::Push(*scope));
+        if matches!(self, FileScope::First | FileScope::Named) {
+            ops.push(push(
+                &syntax_set.syntaxes()[context_id.syntax_index()].scope,
+            ));
+        }
+        ops.extend(context.meta_scope.iter().map(push));
+        ops.extend(self.meta_content_scope(context).iter().map(push));
+        ops.len() - before
     }
 
     fn meta_content_scope(self, context: &Context) -> &[Scope] {
         match (self, context.meta_content_scope.as_slice()) {
-            (FileScope::Replaced, [_, own @ ..]) => own,
-            (FileScope::First(scope), [first, own @ ..]) if *first == scope => own,
+            (FileScope::First | FileScope::Replaced, [_, own @ ..]) => own,
             (_, all) => all,
         }
     }
@@ -3557,7 +3575,7 @@ impl ParseState {
         let mut atoms = 0usize;
         for level in self.stack.iter().rev().take(self.poppable(pop_count)) {
             let ctx = syntax_set.get_context(&level.context)?;
-            atoms += level.meta_content_scope(ctx).len() + level.meta_scope(ctx).count();
+            atoms += level.meta_content_scope(ctx).len() + level.meta_scope_len(ctx);
             if ctx.clear_scopes.is_some() {
                 if atoms > 0 {
                     ops.push((index, ScopeStackOp::Pop(std::mem::take(&mut atoms))));
@@ -3598,7 +3616,7 @@ impl ParseState {
             let ctx = syntax_set.get_context(&level.context)?;
             for atoms in [
                 level.meta_content_scope(ctx).len(),
-                level.meta_scope(ctx).count(),
+                level.meta_scope_len(ctx),
             ] {
                 if atoms > 0 {
                     ops.push((index, ScopeStackOp::Pop(atoms)));
@@ -3651,14 +3669,13 @@ impl ParseState {
                 Some(first) if *first == scope => {
                     match under.is_some_and(|under| under.embed_scope_replaces) {
                         true => FileScope::Replaced,
-                        false => FileScope::First(scope),
+                        false => FileScope::First,
                     }
                 }
                 _ => FileScope::Content,
             })
         } else if !self.escape_stack.is_empty() && self.scoped_main(id, syntax_set)?.is_some() {
-            let scope = syntax_set.syntaxes()[id.syntax_index()].scope;
-            Ok(FileScope::First(scope))
+            Ok(FileScope::Named)
         } else {
             Ok(FileScope::Content)
         }
@@ -3780,7 +3797,7 @@ impl ParseState {
         };
         let held = self.file_scope_on_top();
         let cur_mcs = held.meta_content_scope(cur_context);
-        let cur_meta = held.meta_scope(cur_context).count();
+        let cur_meta = held.meta_scope_len(cur_context);
         // The popped frames' `meta_scope` atoms a lookahead keeps off its trigger.
         let mut hidden = 0;
         for level in self.stack.iter().rev().take(self.poppable(push_pop_count)) {
@@ -3874,11 +3891,7 @@ impl ParseState {
                 ops.push((index, ScopeStackOp::Clear(clear_amount)));
             }
             let held = self.file_scope(&r.id()?, ctx, under, is_embed, syntax_set)?;
-            ops.extend(
-                held.meta_scope(ctx)
-                    .chain(held.meta_content_scope(ctx).iter().copied())
-                    .map(|scope| (index, ScopeStackOp::Push(scope))),
-            );
+            held.push_onto(ops, index, (&r.id()?, ctx), syntax_set);
             under = Some(*ctx);
         }
         Ok(())
@@ -3936,7 +3949,7 @@ impl ParseState {
                     // Top context's meta_scope comes off first (it sat
                     // immediately below the trigger text's scope on the
                     // stack).
-                    let atoms = self.file_scope_on_top().meta_scope(cur_context).count();
+                    let atoms = self.file_scope_on_top().meta_scope_len(cur_context);
                     if atoms > 0 {
                         ops.push((index, ScopeStackOp::Pop(atoms)));
                     }
@@ -4079,12 +4092,7 @@ impl ParseState {
                             }
                             let held =
                                 self.file_scope(&r.id()?, ctx, None, is_embed, syntax_set)?;
-                            for scope in held
-                                .meta_scope(ctx)
-                                .chain(held.meta_content_scope(ctx).iter().copied())
-                            {
-                                ops.push((index, ScopeStackOp::Push(scope)));
-                            }
+                            held.push_onto(ops, index, (&r.id()?, ctx), syntax_set);
                         }
                         return Ok(());
                     }
@@ -4097,7 +4105,7 @@ impl ParseState {
                         || (is_set
                             && (set_pop_count > 1
                                 || !file_level.is_empty()
-                                || held.meta_scope(cur_context).next().is_some()
+                                || held.meta_scope_len(cur_context) > 0
                                 || !held.meta_content_scope(cur_context).is_empty()
                                 || cur_context.clear_scopes.is_some()))
                         || context_refs.iter().try_fold(false, |any, r| {
@@ -4117,7 +4125,7 @@ impl ParseState {
                             .sum::<Result<usize, _>>()?;
                         if is_set {
                             num_to_pop += held.meta_content_scope(cur_context).len()
-                                + held.meta_scope(cur_context).count();
+                                + held.meta_scope_len(cur_context);
                         }
                         if num_to_pop > 0 {
                             ops.push((index, ScopeStackOp::Pop(num_to_pop)));
@@ -4139,12 +4147,7 @@ impl ParseState {
                             }
                             let held =
                                 self.file_scope(&r.id()?, ctx, None, is_embed, syntax_set)?;
-                            for scope in held
-                                .meta_scope(ctx)
-                                .chain(held.meta_content_scope(ctx).iter().copied())
-                            {
-                                ops.push((index, ScopeStackOp::Push(scope)));
-                            }
+                            held.push_onto(ops, index, (&r.id()?, ctx), syntax_set);
                         }
                     }
                 }
@@ -4488,7 +4491,7 @@ impl ParseState {
 
             for atoms in [
                 level.meta_content_scope(ctx).len(),
-                level.meta_scope(ctx).count(),
+                level.meta_scope_len(ctx),
             ] {
                 if atoms > 0 {
                     ops.push((match_start, ScopeStackOp::Pop(atoms)));
@@ -4525,15 +4528,7 @@ impl ParseState {
         let holder_metas = match (v1, holder) {
             (false, Some((context_id, held))) => {
                 let ctx = syntax_set.get_context(&context_id)?;
-                let mut pushed = 0;
-                for scope in held
-                    .meta_scope(ctx)
-                    .chain(held.meta_content_scope(ctx).iter().copied())
-                {
-                    ops.push((match_start, ScopeStackOp::Push(scope)));
-                    pushed += 1;
-                }
-                pushed
+                held.push_onto(ops, match_start, (&context_id, ctx), syntax_set)
             }
             _ => 0,
         };
