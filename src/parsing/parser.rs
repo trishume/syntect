@@ -174,6 +174,18 @@ type SearchCache = HashMap<*const MatchPattern, Option<Region>, BuildHasherDefau
 // So in our input string, we'd skip one character and try to match the rules
 // again. This time, the "\w+" wins because it comes first.
 
+/// How many non-consuming `push` or `set` actions Sublime Text takes at one
+/// position before it abandons the rest of the line. Pops are free.
+const NON_CONSUMING_ACTION_LIMIT: usize = 33;
+
+/// Counts one zero-width action at `position`; false once the limit is passed.
+fn take_non_consuming_action(actions: &mut (usize, usize), position: usize) -> bool {
+    let (at, taken) = *actions;
+    let taken = if at == position { taken + 1 } else { 1 };
+    *actions = (position, taken);
+    taken <= NON_CONSUMING_ACTION_LIMIT
+}
+
 impl ParseState {
     /// Creates a state from a syntax definition, keeping its own reference-counted point to the
     /// main context of the syntax
@@ -234,6 +246,8 @@ impl ParseState {
         let mut search_cache: SearchCache = HashMap::with_capacity_and_hasher(128, fnv);
         // Used for detecting loops with push/pop, see long comment above.
         let mut non_consuming_push_at = (0, 0);
+        // The position and count behind `NON_CONSUMING_ACTION_LIMIT`.
+        let mut non_consuming_actions = (0, 0);
 
         while self.parse_next_token(
             line,
@@ -242,6 +256,7 @@ impl ParseState {
             &mut search_cache,
             &mut regions,
             &mut non_consuming_push_at,
+            &mut non_consuming_actions,
             &mut res,
         )? {}
 
@@ -257,6 +272,7 @@ impl ParseState {
         search_cache: &mut SearchCache,
         regions: &mut Region,
         non_consuming_push_at: &mut (usize, usize),
+        non_consuming_actions: &mut (usize, usize),
         ops: &mut Vec<(usize, ScopeStackOp)>,
     ) -> Result<bool, ParsingError> {
         let check_pop_loop = {
@@ -309,6 +325,19 @@ impl ParseState {
             }
 
             let match_end = reg_match.regions.pos(0).unwrap().1;
+
+            // Stop where Sublime Text stops: the rest of the line stays
+            // unread, and the next line starts from the context reached here.
+            let match_start = reg_match.regions.pos(0).unwrap().0;
+            if match_start == match_end
+                && matches!(
+                    reg_match.context.match_at(reg_match.pat_index)?.operation,
+                    MatchOperation::Push(_) | MatchOperation::Set(_)
+                )
+                && !take_non_consuming_action(non_consuming_actions, match_start)
+            {
+                return Ok(false);
+            }
 
             let consuming = match_end > *start;
             if !consuming {
@@ -1950,6 +1979,113 @@ contexts:
         let mut state = ParseState::new(&syntax_set.syntaxes()[0]);
         expect_scope_stacks_for_ops(ops(&mut state, "a bc\n", &syntax_set), &["<a>"]);
         expect_scope_stacks_for_ops(ops(&mut state, "bc\n", &syntax_set), &["<b>"]);
+    }
+
+    #[test]
+    fn non_consuming_sets_that_would_loop_end_the_line() {
+        // The shape of the loop in issue #460: `a` and `b` set each other
+        // without ever consuming.
+        let syntax = r#"
+name: test
+scope: source.test
+contexts:
+  main:
+    - match: (?=test)
+      set: a
+  a:
+    - match: (?=t)
+      set: b
+    - match: \w+
+      scope: test.matched
+  b:
+    - match: (?=t)
+      set: a
+    - match: \w+
+      scope: test.matched
+"#;
+
+        let stacks = stack_states(parse("test", syntax));
+        assert!(
+            stacks.iter().all(|stack| !stack.contains("test.matched")),
+            "the rest of the line was read: {stacks:?}"
+        );
+    }
+
+    #[test]
+    fn non_consuming_sets_with_a_prototype_that_would_loop_end_the_line() {
+        let syntax = r#"
+name: test
+scope: source.test
+contexts:
+  main:
+    - match: (?=x)
+      set: a
+  a:
+    - match: (?=x)
+      set: b
+      with_prototype:
+        - match: z
+          scope: test.prototype
+    - match: y
+      scope: test.a
+  b:
+    - match: (?=x)
+      set: a
+    - match: y
+      scope: test.b
+"#;
+
+        let stacks = stack_states(parse("xyz", syntax));
+        assert!(
+            stacks.iter().all(|stack| !stack.contains("test.")),
+            "the rest of the line was read: {stacks:?}"
+        );
+    }
+
+    #[test]
+    fn non_consuming_set_of_two_contexts_that_would_loop_ends_the_line() {
+        // Every `set` makes the stack one level deeper (issue #712).
+        let syntax = r#"
+name: test
+scope: source.test
+contexts:
+  main:
+    - match: (?=x)
+      set: [main, main]
+"#;
+
+        parse("x", syntax);
+    }
+
+    #[test]
+    fn can_take_33_non_consuming_actions_at_one_position() {
+        for action in ["push", "set"] {
+            for (actions, read) in [(33, true), (34, false)] {
+                // `c0` to `c{actions}`, each entering the next without consuming
+                let mut syntax = "name: test\nscope: source.test\ncontexts:\n".to_owned();
+                syntax += "  main:\n    - include: c0\n";
+                for i in 0..actions {
+                    let next = i + 1;
+                    syntax += &format!("  c{i}:\n    - match: (?=x)\n      {action}: c{next}\n");
+                }
+                syntax += &format!("  c{actions}:\n    - match: x\n      scope: test.matched\n");
+
+                let syntax = SyntaxDefinition::load_from_str(&syntax, true, None).unwrap();
+                let syntax_set = link(syntax);
+                let mut state = ParseState::new(&syntax_set.syntaxes()[0]);
+                // The space keeps these actions apart from the one at position 0
+                // that enters `main`
+                let mut reads_x = || {
+                    stack_states(ops(&mut state, " x\n", &syntax_set))
+                        .iter()
+                        .any(|stack| stack.contains("test.matched"))
+                };
+
+                assert_eq!(reads_x(), read, "{actions} x {action}");
+                // The next line starts from the context that was reached
+                assert!(reads_x(), "{actions} x {action}, next line");
+            }
+        }
     }
 
     fn expect_scope_stacks(line_without_newline: &str, expect: &[&str], syntax: &str) {

@@ -4,9 +4,9 @@ on:
   workflow_call: # From .github/workflows/Release.yml
   workflow_dispatch:
   push:
-    branches: [ master ]
+    branches: [ master, v5_backports ]
   pull_request:
-    branches: [ master ]
+    branches: [ master, v5_backports ]
 
 env:
   CARGO_TERM_COLOR: always
